@@ -23,3 +23,4 @@ from .inventario import (
 )
 from .auditoria import AuditoriaBase, AuditoriaCreate, AuditoriaUpdate, AuditoriaResponse
 from .token import Token, TokenPayload
+from .obra_usuario import ObraUsuarioCreate, ObraUsuarioResponse
