@@ -3,7 +3,7 @@ from typing import List
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_db, get_current_active_user
+from app.api.deps import get_db, require_admin
 from app.schemas import AuditoriaCreate, AuditoriaUpdate, AuditoriaResponse
 from app.services import AuditoriaService
 from app.services.exceptions import NotFoundError
@@ -15,7 +15,7 @@ def list_auditorias(
     skip: int = 0,
     limit: int = 100,
     db: Session = Depends(get_db),
-    current_user = Depends(get_current_active_user),
+    current_user = Depends(require_admin),
 ):
     service = AuditoriaService(db)
     return service.get_all(skip=skip, limit=limit)
@@ -24,7 +24,7 @@ def list_auditorias(
 def get_auditoria(
     auditoria_id: int,
     db: Session = Depends(get_db),
-    current_user = Depends(get_current_active_user),
+    current_user = Depends(require_admin),
 ):
     service = AuditoriaService(db)
     try:
@@ -39,7 +39,7 @@ def list_auditorias_by_entidade(
     skip: int = 0,
     limit: int = 100,
     db: Session = Depends(get_db),
-    current_user = Depends(get_current_active_user),
+    current_user = Depends(require_admin),
 ):
     service = AuditoriaService(db)
     return service.list_by_entidade(entidade, entidade_id, skip, limit)

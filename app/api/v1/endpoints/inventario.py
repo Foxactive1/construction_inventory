@@ -3,9 +3,10 @@ from typing import List
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_db, get_current_active_user
+from app.api.deps import get_db, get_current_active_user, require_almoxarife_or_above, require_gerente_or_above
 from app.schemas import ContagemInventarioCreate, ContagemInventarioUpdate, ContagemInventarioResponse
 from app.services import ContagemInventarioService
+from app.models.inventario import StatusContagem
 from app.services.exceptions import NotFoundError, InvalidStatusTransitionError
 
 router = APIRouter()
@@ -36,11 +37,12 @@ def get_contagem(
 def create_contagem(
     data: ContagemInventarioCreate,
     db: Session = Depends(get_db),
-    current_user = Depends(get_current_active_user),
+    current_user = Depends(require_almoxarife_or_above),
 ):
     service = ContagemInventarioService(db)
     try:
-        return service.create(data)
+        payload = data.model_copy(update={"usuario_id": current_user.id, "status": StatusContagem.ABERTA})
+        return service.create(payload)
     except NotFoundError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -49,11 +51,13 @@ def update_contagem(
     contagem_id: int,
     data: ContagemInventarioUpdate,
     db: Session = Depends(get_db),
-    current_user = Depends(get_current_active_user),
+    current_user = Depends(require_almoxarife_or_above),
 ):
     service = ContagemInventarioService(db)
     try:
-        return service.update(contagem_id, data)
+        contagem = service.get(contagem_id)
+        payload = data.model_copy(update={"usuario_id": contagem.usuario_id, "obra_id": contagem.obra_id, "status": contagem.status})
+        return service.update(contagem_id, payload)
     except NotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e))
 
@@ -61,19 +65,16 @@ def update_contagem(
 def delete_contagem(
     contagem_id: int,
     db: Session = Depends(get_db),
-    current_user = Depends(get_current_active_user),
+    current_user = Depends(require_almoxarife_or_above),
 ):
     service = ContagemInventarioService(db)
-    try:
-        service.delete(contagem_id)
-    except NotFoundError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+    raise HTTPException(status_code=409, detail="Este registro deve ser encerrado ou inativado pelo fluxo operacional para preservar o histórico.")
 
 @router.post("/{contagem_id}/finalizar", response_model=ContagemInventarioResponse)
 def finalizar_contagem(
     contagem_id: int,
     db: Session = Depends(get_db),
-    current_user = Depends(get_current_active_user),
+    current_user = Depends(require_gerente_or_above),
 ):
     service = ContagemInventarioService(db)
     try:
@@ -85,11 +86,11 @@ def finalizar_contagem(
 def aprovar_contagem(
     contagem_id: int,
     db: Session = Depends(get_db),
-    current_user = Depends(get_current_active_user),
+    current_user = Depends(require_gerente_or_above),
 ):
     service = ContagemInventarioService(db)
     try:
-        return service.aprovar(contagem_id)
+        return service.aprovar(contagem_id, current_user.id)
     except (NotFoundError, InvalidStatusTransitionError) as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -97,10 +98,10 @@ def aprovar_contagem(
 def cancelar_contagem(
     contagem_id: int,
     db: Session = Depends(get_db),
-    current_user = Depends(get_current_active_user),
+    current_user = Depends(require_gerente_or_above),
 ):
     service = ContagemInventarioService(db)
     try:
-        return service.cancelar(contagem_id)
+        return service.cancelar(contagem_id, current_user.id)
     except (NotFoundError, InvalidStatusTransitionError) as e:
         raise HTTPException(status_code=400, detail=str(e))

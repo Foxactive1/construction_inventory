@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from decimal import Decimal
 
-from app.api.deps import get_db, get_current_active_user
+from app.api.deps import get_db, get_current_active_user, require_admin
 from app.schemas import EstoqueCreate, EstoqueUpdate, EstoqueResponse
 from app.services import EstoqueService
 from app.services.exceptions import NotFoundError, DuplicateError
@@ -21,18 +21,6 @@ def list_estoques(
     service = EstoqueService(db)
     return service.get_all(skip=skip, limit=limit)
 
-@router.get("/{estoque_id}", response_model=EstoqueResponse)
-def get_estoque(
-    estoque_id: int,
-    db: Session = Depends(get_db),
-    current_user = Depends(get_current_active_user),
-):
-    service = EstoqueService(db)
-    try:
-        return service.get(estoque_id)
-    except NotFoundError as e:
-        raise HTTPException(status_code=404, detail=str(e))
-
 @router.get("/por-obra-material/", response_model=EstoqueResponse)
 def get_estoque_by_obra_material(
     obra_id: int,
@@ -46,39 +34,48 @@ def get_estoque_by_obra_material(
     except NotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e))
 
-@router.post("/", response_model=EstoqueResponse, status_code=status.HTTP_201_CREATED)
-def create_estoque(
-    data: EstoqueCreate,
+
+@router.get("/{estoque_id}", response_model=EstoqueResponse)
+def get_estoque(
+    estoque_id: int,
     db: Session = Depends(get_db),
     current_user = Depends(get_current_active_user),
 ):
     service = EstoqueService(db)
     try:
-        return service.create(data)
-    except (NotFoundError, DuplicateError) as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        return service.get(estoque_id)
+    except NotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+
+@router.post("/", response_model=EstoqueResponse, status_code=status.HTTP_201_CREATED)
+def create_estoque(
+    data: EstoqueCreate,
+    db: Session = Depends(get_db),
+    current_user = Depends(require_admin),
+):
+    raise HTTPException(
+        status_code=409,
+        detail="Crie saldos por meio de movimentações de entrada para manter o razão de estoque íntegro.",
+    )
 
 @router.put("/{estoque_id}", response_model=EstoqueResponse)
 def update_estoque(
     estoque_id: int,
     data: EstoqueUpdate,
     db: Session = Depends(get_db),
-    current_user = Depends(get_current_active_user),
+    current_user = Depends(require_admin),
 ):
-    service = EstoqueService(db)
-    try:
-        return service.update(estoque_id, data)
-    except NotFoundError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+    raise HTTPException(
+        status_code=409,
+        detail="Alterações de saldo devem ser registradas como movimentações ou ajustes de inventário.",
+    )
 
 @router.delete("/{estoque_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_estoque(
     estoque_id: int,
     db: Session = Depends(get_db),
-    current_user = Depends(get_current_active_user),
+    current_user = Depends(require_admin),
 ):
     service = EstoqueService(db)
-    try:
-        service.delete(estoque_id)
-    except NotFoundError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+    raise HTTPException(status_code=409, detail="Saldos não podem ser excluídos. Registre um ajuste de inventário para preservar a auditoria.")

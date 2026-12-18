@@ -1,111 +1,101 @@
-# app/api/deps.py
-from app.models import Usuario, Perfil
-from typing import Generator, Optional
+"""Shared database, authentication and role-based authorization dependencies."""
+from typing import Generator
+
 from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
+from jose import JWTError, jwt
 from sqlalchemy.orm import Session
-from jose import jwt, JWTError
-from datetime import datetime, timezone
 
-from app.core.database import SessionLocal
 from app.core.config import settings
+from app.core.database import SessionLocal
+from app.models import Usuario
 from app.services import UsuarioService
-from app.services.exceptions import NotFoundError, ValidationError
+from app.services.exceptions import NotFoundError
 
-oauth2_scheme = OAuth2PasswordBearer(tokenUrl="login")
+oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
+
 
 def get_db() -> Generator[Session, None, None]:
     db = SessionLocal()
     try:
         yield db
     finally:
-        db.close()
+        SessionLocal.remove()
+
 
 def get_usuario_service(db: Session = Depends(get_db)) -> UsuarioService:
     return UsuarioService(db)
 
+
 def get_current_user(
     token: str = Depends(oauth2_scheme),
     usuario_service: UsuarioService = Depends(get_usuario_service),
-):
+) -> Usuario:
     credentials_exception = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Credenciais inválidas",
         headers={"WWW-Authenticate": "Bearer"},
     )
+    if not settings.SECRET_KEY:
+        raise HTTPException(status_code=503, detail="Autenticação não configurada.")
     try:
         payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
-        email: str = payload.get("sub")
-        if email is None:
+        subject = payload.get("sub")
+        if not isinstance(subject, str) or not subject.strip():
             raise credentials_exception
     except JWTError:
         raise credentials_exception
 
     try:
-        usuario = usuario_service.get_by_email(email)
+        usuario = usuario_service.get_by_email(subject)
     except NotFoundError:
         raise credentials_exception
 
     if not usuario.ativo:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Usuário inativo")
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Usuário inativo.")
     return usuario
 
-def get_current_active_user(
-    current_user = Depends(get_current_user),
-):
+
+def get_current_active_user(current_user: Usuario = Depends(get_current_user)) -> Usuario:
     return current_user
 
-# ===== PERMISSÕES =====
+
+# Unknown/missing profiles are denied by default (least privilege).
+ROLE_LEVELS = {
+    "visitante": 0,
+    "usuario": 1,
+    "almoxarife": 2,
+    "gerente": 3,
+    "gestor": 3,
+    "operador": 2,
+    "admin": 4,
+    "administrador": 4,
+}
+
+
+def _role_level(user: Usuario) -> int:
+    profile = getattr(user, "perfil", None)
+    role_name = getattr(profile, "nome", "") if profile else ""
+    return ROLE_LEVELS.get(str(role_name).strip().lower(), -1)
+
+
+def _require_level(user: Usuario, minimum: int, message: str) -> Usuario:
+    if _role_level(user) < minimum:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=message)
+    return user
+
+
 def require_almoxarife_or_above(
     current_user: Usuario = Depends(get_current_user),
 ) -> Usuario:
-    NIVEL_PERFIL = {
-        "visitante": 0,
-        "usuario": 1,
-        "almoxarife": 2,
-        "admin": 3,
-    }
-    perfil_nome = current_user.perfil.nome.lower()
-    nivel = NIVEL_PERFIL.get(perfil_nome, 0)
-    if nivel < 2:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Permissão insuficiente. Necessário perfil almoxarife ou superior.",
-        )
-    return current_user
+    return _require_level(current_user, 2, "Permissão insuficiente: perfil almoxarife ou superior.")
+
 
 def require_gerente_or_above(
     current_user: Usuario = Depends(get_current_user),
 ) -> Usuario:
-    NIVEL_PERFIL = {
-        "visitante": 0,
-        "usuario": 1,
-        "almoxarife": 2,
-        "admin": 3,
-    }
-    perfil_nome = current_user.perfil.nome.lower()
-    nivel = NIVEL_PERFIL.get(perfil_nome, 0)
-    if nivel < 3:  # ajuste conforme necessidade
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Permissão insuficiente. Necessário perfil gerente ou superior.",
-        )
-    return current_user
+    return _require_level(current_user, 3, "Permissão insuficiente: perfil gerente ou superior.")
 
-def require_admin(
-    current_user: Usuario = Depends(get_current_user),
-) -> Usuario:
-    NIVEL_PERFIL = {
-        "visitante": 0,
-        "usuario": 1,
-        "almoxarife": 2,
-        "admin": 3,
-    }
-    perfil_nome = current_user.perfil.nome.lower()
-    nivel = NIVEL_PERFIL.get(perfil_nome, 0)
-    if nivel != 3:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Permissão insuficiente. Necessário perfil administrador.",
-        )
-    return current_user
+
+def require_admin(current_user: Usuario = Depends(get_current_user)) -> Usuario:
+    return _require_level(current_user, 4, "Permissão insuficiente: perfil administrador.")

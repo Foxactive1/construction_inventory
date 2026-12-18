@@ -3,7 +3,7 @@ from typing import List
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_db, get_current_active_user
+from app.api.deps import get_db, require_admin
 from app.schemas import PerfilCreate, PerfilUpdate, PerfilResponse
 from app.services import PerfilService
 from app.services.exceptions import NotFoundError, DuplicateError
@@ -15,7 +15,7 @@ def list_perfis(
     skip: int = 0,
     limit: int = 100,
     db: Session = Depends(get_db),
-    current_user = Depends(get_current_active_user),
+    current_user = Depends(require_admin),
 ):
     service = PerfilService(db)
     return service.get_all(skip=skip, limit=limit)
@@ -24,7 +24,7 @@ def list_perfis(
 def get_perfil(
     perfil_id: int,
     db: Session = Depends(get_db),
-    current_user = Depends(get_current_active_user),
+    current_user = Depends(require_admin),
 ):
     service = PerfilService(db)
     try:
@@ -36,7 +36,7 @@ def get_perfil(
 def create_perfil(
     data: PerfilCreate,
     db: Session = Depends(get_db),
-    current_user = Depends(get_current_active_user),
+    current_user = Depends(require_admin),
 ):
     service = PerfilService(db)
     try:
@@ -49,7 +49,7 @@ def update_perfil(
     perfil_id: int,
     data: PerfilUpdate,
     db: Session = Depends(get_db),
-    current_user = Depends(get_current_active_user),
+    current_user = Depends(require_admin),
 ):
     service = PerfilService(db)
     try:
@@ -63,10 +63,7 @@ def update_perfil(
 def delete_perfil(
     perfil_id: int,
     db: Session = Depends(get_db),
-    current_user = Depends(get_current_active_user),
+    current_user = Depends(require_admin),
 ):
     service = PerfilService(db)
-    try:
-        service.delete(perfil_id)
-    except NotFoundError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+    raise HTTPException(status_code=409, detail="Este registro deve ser encerrado ou inativado pelo fluxo operacional para preservar o histórico.")

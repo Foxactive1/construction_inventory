@@ -74,10 +74,14 @@ class EstoqueService(BaseService[Estoque, EstoqueCreate, EstoqueUpdate]):
             raise NotFoundError(f"Material com ID {material_id} não encontrado.")
 
     def movimentar(
-        self, mov_data: MovimentacaoEstoqueCreate, usuario_id: int
+        self, mov_data: MovimentacaoEstoqueCreate, usuario_id: int, commit: bool = True
     ) -> MovimentacaoEstoque:
-        nested = self.db.begin_nested()
+        self._validate_relations(mov_data.obra_id, mov_data.material_id)
+        usuario = self.db.query(Usuario).filter(Usuario.id == usuario_id).first()
+        if not usuario or not usuario.ativo:
+            raise ValidationError("Usuário responsável pela movimentação inválido ou inativo.")
 
+        nested = self.db.begin_nested()
         try:
             estoque = (
                 self.db.query(Estoque)
@@ -85,7 +89,8 @@ class EstoqueService(BaseService[Estoque, EstoqueCreate, EstoqueUpdate]):
                     Estoque.obra_id == mov_data.obra_id,
                     Estoque.material_id == mov_data.material_id,
                 )
-                # .with_for_update()  # REMOVIDO - SQLite não suporta
+                # Effective on PostgreSQL; SQLite serializes writes at database level.
+                .with_for_update()
                 .first()
             )
 
@@ -95,7 +100,6 @@ class EstoqueService(BaseService[Estoque, EstoqueCreate, EstoqueUpdate]):
                     "transferencia_entrada",
                     "ajuste_inventario",
                 ]:
-                    nested.rollback()
                     raise ValidationError(
                         "Não é possível dar saída sem estoque existente."
                     )
@@ -110,7 +114,6 @@ class EstoqueService(BaseService[Estoque, EstoqueCreate, EstoqueUpdate]):
 
             if mov_data.tipo.value in ["saida", "transferencia_saida"]:
                 if estoque.quantidade < mov_data.quantidade:
-                    nested.rollback()
                     raise InsufficientStockError(
                         f"Saldo insuficiente: {estoque.quantidade} disponível, "
                         f"{mov_data.quantidade} solicitado."
@@ -146,7 +149,8 @@ class EstoqueService(BaseService[Estoque, EstoqueCreate, EstoqueUpdate]):
             self.db.flush()
 
             nested.commit()
-            self.db.commit()
+            if commit:
+                self.db.commit()
             self.db.refresh(mov)
 
             logger.info(
@@ -158,9 +162,11 @@ class EstoqueService(BaseService[Estoque, EstoqueCreate, EstoqueUpdate]):
 
         except (NotFoundError, InsufficientStockError, ValidationError) as e:
             nested.rollback()
+            self.db.rollback()
             raise e
         except Exception as e:
             nested.rollback()
+            self.db.rollback()
             logger.error(
                 f"Erro interno em movimentar: {type(e).__name__}",
                 exc_info=True

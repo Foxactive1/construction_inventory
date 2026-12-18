@@ -12,7 +12,9 @@ from app.api.deps import (
 )
 from app.schemas import SolicitacaoMaterialCreate, SolicitacaoMaterialUpdate, SolicitacaoMaterialResponse
 from app.services import SolicitacaoService
-from app.services.exceptions import NotFoundError, InvalidStatusTransitionError
+from app.models.solicitacao import SolicitacaoMaterial
+from app.models.solicitacao import StatusSolicitacao
+from app.services.exceptions import NotFoundError, InvalidStatusTransitionError, ValidationError
 
 logger = logging.getLogger("solicitacoes")
 
@@ -27,7 +29,17 @@ def list_solicitacoes(
 ):
     """Lista solicitações de material."""
     service = SolicitacaoService(db)
-    return service.get_all(skip=skip, limit=limit)
+    role = (current_user.perfil.nome if current_user.perfil else "").lower()
+    if role in {"admin", "gerente", "gestor", "almoxarife"}:
+        return service.get_all(skip=skip, limit=limit)
+    return (
+        db.query(SolicitacaoMaterial)
+        .filter(SolicitacaoMaterial.usuario_id == current_user.id)
+        .order_by(SolicitacaoMaterial.id.desc())
+        .offset(max(skip, 0))
+        .limit(min(max(limit, 1), 1000))
+        .all()
+    )
 
 @router.get("/{solicitacao_id}", response_model=SolicitacaoMaterialResponse)
 def get_solicitacao(
@@ -38,7 +50,11 @@ def get_solicitacao(
     """Obtém uma solicitação por ID."""
     service = SolicitacaoService(db)
     try:
-        return service.get(solicitacao_id)
+        solicitacao = service.get(solicitacao_id)
+        role = (current_user.perfil.nome if current_user.perfil else "").lower()
+        if solicitacao.usuario_id != current_user.id and role not in {"admin", "gerente", "gestor", "almoxarife"}:
+            raise HTTPException(status_code=403, detail="Você não tem acesso a esta solicitação.")
+        return solicitacao
     except NotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e))
 
@@ -51,11 +67,14 @@ def create_solicitacao(
     """Cria uma nova solicitação de material."""
     service = SolicitacaoService(db)
     try:
-        solicitacao = service.create(data)
+        payload = data.model_copy(update={"usuario_id": current_user.id, "status": StatusSolicitacao.PENDENTE, "aprovado_por": None})
+        solicitacao = service.create(payload)
         logger.info(f"Solicitação {solicitacao.id} criada por {current_user.email}")
         return solicitacao
     except NotFoundError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    except ValidationError as e:
+        raise HTTPException(status_code=409, detail=str(e))
 
 @router.put("/{solicitacao_id}", response_model=SolicitacaoMaterialResponse)
 def update_solicitacao(
@@ -71,18 +90,29 @@ def update_solicitacao(
         solicitacao = service.get(solicitacao_id)
         if solicitacao.usuario_id != current_user.id and (
             not hasattr(current_user, 'perfil') or 
-            current_user.perfil.nome.lower() != "admin"
+            (current_user.perfil.nome if current_user.perfil else "").lower() != "admin"
         ):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Você só pode editar suas próprias solicitações."
             )
         
+        if solicitacao.status.value != "pendente" and (current_user.perfil.nome if current_user.perfil else "").lower() != "admin":
+            raise HTTPException(status_code=409, detail="Somente solicitações pendentes podem ser editadas.")
+        if (current_user.perfil.nome if current_user.perfil else "").lower() != "admin":
+            data = data.model_copy(update={
+                "usuario_id": solicitacao.usuario_id,
+                "obra_id": solicitacao.obra_id,
+                "status": solicitacao.status,
+                "aprovado_por": solicitacao.aprovado_por,
+            })
         result = service.update(solicitacao_id, data)
         logger.info(f"Solicitação {solicitacao_id} atualizada por {current_user.email}")
         return result
     except NotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e))
+    except ValidationError as e:
+        raise HTTPException(status_code=409, detail=str(e))
 
 @router.delete("/{solicitacao_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_solicitacao(
@@ -104,8 +134,7 @@ def delete_solicitacao(
                 detail="Você só pode excluir suas próprias solicitações."
             )
         
-        service.delete(solicitacao_id)
-        logger.info(f"Solicitação {solicitacao_id} deletada por {current_user.email}")
+        raise HTTPException(status_code=409, detail="Solicitações são registros históricos e não podem ser excluídas.")
     except NotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e))
 

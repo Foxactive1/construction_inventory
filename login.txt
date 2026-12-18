@@ -1,7 +1,0 @@
-username=admin@teste.com
-password=admin123
-
-
-
-access_token=  curl -X GET "http://localhost:8000/api/v1/obras/" \
-  -H "Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJhZG1pbkB0ZXN0ZS5jb20iLCJleHAiOjE4MjAxNDMwMjZ9.qdcT9061OBWRx7tKzvN3kLd5aNPG8XT3cZIRLkhe--s"

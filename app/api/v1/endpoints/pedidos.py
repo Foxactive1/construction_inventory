@@ -84,11 +84,7 @@ def delete_pedido(
 ):
     """Remove um pedido de compra."""
     service = PedidoCompraService(db)
-    try:
-        service.delete(pedido_id)
-        logger.info(f"Pedido {pedido_id} deletado por {current_user.email}")
-    except NotFoundError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+    raise HTTPException(status_code=409, detail="Este registro deve ser encerrado ou inativado pelo fluxo operacional para preservar o histórico.")
 
 # CORREÇÃO: Usa schema no body em vez de query param
 @router.patch("/{pedido_id}/status", response_model=PedidoCompraResponse)
