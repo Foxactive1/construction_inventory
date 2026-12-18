@@ -1,11 +1,15 @@
-#!/bin/bash
-TOKEN="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJhZG1pbkB0ZXN0ZS5jb20iLCJleHAiOjE4MjAxNDMwMjZ9.qdcT9061OBWRx7tKzvN3kLd5aNPG8XT3cZIRLkhe--s"
-BASE_URL="http://localhost:8000/api/v1"
+#!/usr/bin/env bash
+set -euo pipefail
 
-echo "=== Criando Categoria ==="
-curl -X POST $BASE_URL/materiais/categorias/ -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"nome":"Teste","descricao":"Teste"}'
-echo
+BASE_URL="${BASE_URL:-http://localhost:8000/api/v1}"
+USERNAME="${API_USERNAME:?Set API_USERNAME to a test account}"
+PASSWORD="${API_PASSWORD:?Set API_PASSWORD to the test account password}"
 
-echo "=== Listando Categorias ==="
-curl $BASE_URL/materiais/categorias/ -H "Authorization: Bearer $TOKEN"
-echo
+TOKEN="$(curl --fail --silent --show-error -X POST "${BASE_URL}/auth/login" \
+  -H "Content-Type: application/x-www-form-urlencoded" \
+  --data-urlencode "username=${USERNAME}" \
+  --data-urlencode "password=${PASSWORD}" | python -c 'import json,sys; print(json.load(sys.stdin)["access_token"])')"
+
+curl --fail --silent --show-error "${BASE_URL}/obras/" \
+  -H "Authorization: Bearer ${TOKEN}"
+printf '\n'
