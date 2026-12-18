@@ -51,7 +51,8 @@ def create_solicitacao(
     """Cria uma nova solicitação de material."""
     service = SolicitacaoService(db)
     try:
-        solicitacao = service.create(data)
+        payload = data.model_copy(update={"usuario_id": current_user.id, "status": "pendente", "aprovado_por": None})
+        solicitacao = service.create(payload)
         logger.info(f"Solicitação {solicitacao.id} criada por {current_user.email}")
         return solicitacao
     except NotFoundError as e:
@@ -78,6 +79,15 @@ def update_solicitacao(
                 detail="Você só pode editar suas próprias solicitações."
             )
         
+        if solicitacao.status.value != "pendente" and current_user.perfil.nome.lower() != "admin":
+            raise HTTPException(status_code=409, detail="Somente solicitações pendentes podem ser editadas.")
+        if current_user.perfil.nome.lower() != "admin":
+            data = data.model_copy(update={
+                "usuario_id": solicitacao.usuario_id,
+                "obra_id": solicitacao.obra_id,
+                "status": solicitacao.status,
+                "aprovado_por": solicitacao.aprovado_por,
+            })
         result = service.update(solicitacao_id, data)
         logger.info(f"Solicitação {solicitacao_id} atualizada por {current_user.email}")
         return result
