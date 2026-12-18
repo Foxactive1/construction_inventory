@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_db, get_current_active_user, require_almoxarife_or_above, require_gerente_or_above
 from app.schemas import ContagemInventarioCreate, ContagemInventarioUpdate, ContagemInventarioResponse
 from app.services import ContagemInventarioService
+from app.models.inventario import StatusContagem
 from app.services.exceptions import NotFoundError, InvalidStatusTransitionError
 
 router = APIRouter()
