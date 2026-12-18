@@ -1,5 +1,6 @@
 """FastAPI application entry point."""
 import logging
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
@@ -13,10 +14,23 @@ from app.services.exceptions import ServiceException
 
 logger = logging.getLogger(__name__)
 
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    settings.validate()
+    # Keep existing data and schema behavior during rollout. Production schema
+    # changes should be applied through Alembic migrations before deployment.
+    if not settings.is_production:
+        init_db()
+    else:
+        logger.info("Production startup: schema is managed by Alembic migrations.")
+    yield
+
+
 app = FastAPI(
     title="Construction Inventory API",
     description="Sistema de gestão de estoque para construção civil",
     version="1.1.0",
+    lifespan=lifespan,
 )
 
 app.add_middleware(
@@ -26,17 +40,6 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type", "Accept"],
 )
-
-
-@app.on_event("startup")
-def startup() -> None:
-    settings.validate()
-    # Keep existing data and schema behavior during rollout. Production schema
-    # changes should be applied through Alembic migrations before deployment.
-    if not settings.is_production:
-        init_db()
-    else:
-        logger.info("Production startup: schema is managed by Alembic migrations.")
 
 
 app.include_router(v1_router)
