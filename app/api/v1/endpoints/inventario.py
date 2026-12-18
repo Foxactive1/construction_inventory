@@ -56,7 +56,7 @@ def update_contagem(
     service = ContagemInventarioService(db)
     try:
         contagem = service.get(contagem_id)
-        payload = data.model_copy(update={"usuario_id": contagem.usuario_id, "status": contagem.status})
+        payload = data.model_copy(update={"usuario_id": contagem.usuario_id, "obra_id": contagem.obra_id, "status": contagem.status})
         return service.update(contagem_id, payload)
     except NotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e))
