@@ -3,7 +3,7 @@ from typing import List
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_db, get_current_active_user
+from app.api.deps import get_db, get_current_active_user, require_gerente_or_above
 from app.schemas import ObraCreate, ObraUpdate, ObraResponse
 from app.services import ObraService
 from app.services.exceptions import NotFoundError, DuplicateError
@@ -36,7 +36,7 @@ def get_obra(
 def create_obra(
     data: ObraCreate,
     db: Session = Depends(get_db),
-    current_user = Depends(get_current_active_user),
+    current_user = Depends(require_gerente_or_above),
 ):
     service = ObraService(db)
     try:
@@ -49,7 +49,7 @@ def update_obra(
     obra_id: int,
     data: ObraUpdate,
     db: Session = Depends(get_db),
-    current_user = Depends(get_current_active_user),
+    current_user = Depends(require_gerente_or_above),
 ):
     service = ObraService(db)
     try:
@@ -63,7 +63,7 @@ def update_obra(
 def delete_obra(
     obra_id: int,
     db: Session = Depends(get_db),
-    current_user = Depends(get_current_active_user),
+    current_user = Depends(require_gerente_or_above),
 ):
     service = ObraService(db)
     try:
