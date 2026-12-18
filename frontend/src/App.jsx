@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Activity, AlertTriangle, ArrowDownToLine, ArrowUpRight, Boxes, Building2,
-  Check, ClipboardList, HardHat, LayoutDashboard, LogOut, Package, Plus,
+  Check, ClipboardList, HardHat, LayoutDashboard, LogOut, Package, Pencil, Plus,
   RefreshCw, Search, ShieldCheck, Truck, X
 } from "lucide-react";
 
 const API = (import.meta.env.VITE_API_BASE_URL || "http://localhost:8000/api/v1").replace(/\/$/, "");
-const EMPTY = { obras: [], materiais: [], estoque: [], solicitacoes: [], pedidos: [], fornecedores: [], categorias: [], unidades: [] };
+const EMPTY = { obras: [], usuarios: [], materiais: [], estoque: [], solicitacoes: [], pedidos: [], fornecedores: [], categorias: [], unidades: [] };
 
 async function request(path, token, options = {}) {
   const response = await fetch(`${API}${path}`, {
@@ -75,7 +75,7 @@ export default function App() {
     try {
       const endpoints = ["obras/", "materiais/", "estoque/", "solicitacoes/", "pedidos/", "materiais/categorias", "materiais/unidades", "fornecedores/"];
       const values = await Promise.all(endpoints.map(path => request(`/${path}`, currentToken)));
-      setData({ obras: values[0], materiais: values[1], estoque: values[2], solicitacoes: values[3], pedidos: values[4], categorias: values[5], unidades: values[6], fornecedores: values[7] });
+      const usuarios = await request("/usuarios/", currentToken).catch(() => []);\n      setData({ obras: values[0], usuarios, materiais: values[1], estoque: values[2], solicitacoes: values[3], pedidos: values[4], categorias: values[5], unidades: values[6], fornecedores: values[7] });
     } catch (err) {
       setError(err.message);
       if (/401|token expirado/i.test(err.message)) logout();
@@ -105,7 +105,7 @@ export default function App() {
     const material = data.materiais.find(m => m.id === item.material_id);
     return material && Number(item.quantidade) <= Number(material.estoque_minimo || 0);
   }), [data.estoque, data.materiais]);
-  const rows = useMemo(() => data.materiais.filter(m => `${m.nome} ${m.codigo || ""}`.toLowerCase().includes(query.toLowerCase())), [data.materiais, query]);
+  const rows = useMemo(() => data.materiais.filter(m => `${m.nome} ${m.codigo || ""}`.toLowerCase().includes(query.toLowerCase())), [data.materiais, query]);\n  const workRows = useMemo(() => data.obras.filter(o => `${o.nome} ${o.codigo} ${o.endereco || ""}`.toLowerCase().includes(query.toLowerCase())), [data.obras, query]);
 
   function openModal(type, initial = {}) { setForm(initial); setError(""); setModal(type); }
   function closeModal() { if (!saving) setModal(""); }
@@ -127,7 +127,7 @@ export default function App() {
 
   const nav = [
     { id: "overview", label: "Visão geral", icon: LayoutDashboard },
-    { id: "materials", label: "Materiais", icon: Package },
+    { id: "works", label: "Obras", icon: Building2 },\n    { id: "materials", label: "Materiais", icon: Package },
     { id: "stock", label: "Estoque", icon: Boxes },
     { id: "requests", label: "Solicitações", icon: ClipboardList },
     { id: "purchases", label: "Compras", icon: Truck },
@@ -157,6 +157,18 @@ export default function App() {
           {lowStock.length ? <div className="table-wrap"><table><thead><tr><th>Material</th><th>Saldo atual</th><th>Mínimo</th><th>Status</th></tr></thead><tbody>{lowStock.slice(0, 8).map(item => {const m=data.materiais.find(x=>x.id===item.material_id);return <tr key={item.id}><td><b>{m?.nome || `Material #${item.material_id}`}</b><small>{m?.codigo || "—"}</small></td><td>{item.quantidade}</td><td>{m?.estoque_minimo ?? "—"}</td><td><span className="tag warning">Repor</span></td></tr>})}</tbody></table></div> : <div className="empty"><ShieldCheck size={24}/><b>Nenhum alerta de estoque</b><span>Os saldos estão acima dos mínimos cadastrados.</span></div>}
         </article><article className="panel summary-panel"><div className="panel-head"><div><h3>Fluxo operacional</h3><p>Resumo dos processos</p></div><Activity size={19}/></div><div className="summary-line"><span><ClipboardList size={17}/> Solicitações</span><b>{data.solicitacoes.length}</b></div><div className="summary-line"><span><Truck size={17}/> Pedidos de compra</span><b>{data.pedidos.length}</b></div><div className="summary-line"><span><Building2 size={17}/> Obras ativas</span><b>{data.obras.filter(o => String(o.status).toLowerCase().includes("ativa")).length}</b></div><div className="summary-note"><Activity size={16}/> Indicadores atualizados via API.</div></article></section>
       </>}
+      {section === "works" && <section className="panel">
+        <div className="panel-head"><div><h3>Gestão de obras</h3><p>Cadastro, responsáveis e acompanhamento do ciclo operacional</p></div>
+          <div className="panel-actions"><div className="search-box"><Search size={16}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Buscar obra..."/></div>
+          <button className="primary compact" onClick={() => openModal("work")}><Plus size={15}/> Nova obra</button></div>
+        </div>
+        <div className="table-wrap"><table><thead><tr><th>Código</th><th>Obra</th><th>Endereço</th><th>Responsável</th><th>Status</th><th>Ações</th></tr></thead>
+          <tbody>{workRows.map(o=><tr key={o.id}><td><b>{o.codigo}</b></td><td><b>{o.nome}</b><small>{o.descricao || "Sem descrição"}</small></td><td>{o.endereco || "—"}</td>
+            <td>{data.usuarios.find(u=>u.id===o.responsavel_id)?.nome || data.usuarios.find(u=>u.id===o.responsavel_id)?.email || (o.responsavel_id ? "Usuário #" + o.responsavel_id : "Não definido")}</td>
+            <td><span className={o.status==="ativa"?"tag success":o.status==="paralisada"?"tag warning":"tag muted-tag"}>{o.status==="ativa"?"Ativa":o.status==="paralisada"?"Paralisada":"Concluída"}</span></td>
+            <td><div className="table-actions"><button className="action-button" title="Editar obra" onClick={()=>openModal("work",o)}><Pencil size={14}/></button></div></td>
+          </tr>)}</tbody></table>{!workRows.length && <div className="empty">Nenhuma obra encontrada. Cadastre a primeira obra para iniciar o acompanhamento.</div>}</div>
+      </section>}
       {section === "materials" && <section className="panel"><div className="panel-head"><div><h3>Catálogo de materiais</h3><p>Consulta e cadastro de materiais</p></div><div className="panel-actions"><div className="search-box"><Search size={16}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Buscar material..."/></div><button className="primary compact" onClick={() => openModal("material")}><Plus size={15}/> Novo material</button></div></div><div className="table-wrap"><table><thead><tr><th>Código</th><th>Material</th><th>Categoria</th><th>Estoque mínimo</th><th>Status</th></tr></thead><tbody>{rows.map(m=><tr key={m.id}><td>{m.codigo || "—"}</td><td><b>{m.nome}</b></td><td>{m.categoria?.nome || data.categorias.find(c=>c.id===m.categoria_id)?.nome || "—"}</td><td>{m.estoque_minimo ?? "—"}</td><td><span className={m.ativo === false ? "tag muted-tag" : "tag success"}>{m.ativo === false ? "Inativo" : "Ativo"}</span></td></tr>)}</tbody></table>{!rows.length && <div className="empty">Nenhum material encontrado.</div>}</div></section>}
       {section === "stock" && <section className="panel"><div className="panel-head"><div><h3>Posição de estoque</h3><p>Saldo por obra e material — alterações via razão de movimentações</p></div><button className="primary compact" onClick={() => openModal("movement")}><Plus size={15}/> Registrar movimentação</button></div><div className="table-wrap"><table><thead><tr><th>Obra</th><th>Material</th><th>Quantidade</th><th>Custo médio</th><th>Condição</th></tr></thead><tbody>{data.estoque.map(item=>{const m=data.materiais.find(x=>x.id===item.material_id);const critical=m && Number(item.quantidade)<=Number(m.estoque_minimo||0);return <tr key={item.id}><td>{data.obras.find(o=>o.id===item.obra_id)?.nome || `Obra #${item.obra_id}`}</td><td>{m?.nome || `Material #${item.material_id}`}</td><td><b>{item.quantidade}</b></td><td>{item.custo_medio == null ? "—" : Number(item.custo_medio).toLocaleString("pt-BR",{style:"currency",currency:"BRL"})}</td><td><span className={critical?"tag warning":"tag success"}>{critical?"Estoque crítico":"Normal"}</span></td></tr>})}</tbody></table>{!data.estoque.length && <div className="empty">Nenhum saldo cadastrado. Registre uma entrada para iniciar o controle.</div>}</div></section>}
       {section === "requests" && <section className="panel"><div className="panel-head"><div><h3>Solicitações de materiais</h3><p>Criação, aprovação e atendimento com controle de acesso na API</p></div><button className="primary compact" onClick={() => openModal("request")}><Plus size={15}/> Nova solicitação</button></div><div className="table-wrap"><table><thead><tr><th>Solicitação</th><th>Material</th><th>Obra</th><th>Qtd.</th><th>Status</th><th>Data</th><th>Ações</th></tr></thead><tbody>{data.solicitacoes.map(item=><tr key={item.id}><td>#{item.id}</td><td>{data.materiais.find(m=>m.id===item.material_id)?.nome || `Material #${item.material_id}`}</td><td>{data.obras.find(o=>o.id===item.obra_id)?.nome || `Obra #${item.obra_id}`}</td><td>{item.quantidade}</td><td><span className="tag">{item.status || "Registrada"}</span></td><td>{item.created_at ? new Date(item.created_at).toLocaleDateString("pt-BR") : "—"}</td><td><div className="table-actions">{item.status==="pendente" && <><button className="action-button approve" title="Aprovar" onClick={()=>requestAction(item.id,"aprovar","Solicitação aprovada.")}><Check size={14}/></button><button className="action-button reject" title="Recusar" onClick={()=>requestAction(item.id,"recusar","Solicitação recusada.")}><X size={14}/></button></>}{item.status==="aprovada" && <button className="action-button approve" title="Atender" onClick={()=>requestAction(item.id,"atender","Solicitação atendida e saída de estoque registrada.")}><ArrowDownToLine size={14}/></button>}</div></td></tr>)}</tbody></table>{!data.solicitacoes.length && <div className="empty">Nenhuma solicitação registrada.</div>}</div></section>}
@@ -181,6 +193,16 @@ export default function App() {
       <p className="form-hint">Pedido PC-{form.pedido_id} · {data.materiais.find(m=>m.id===form.material_id)?.nome||"Material"} · Quantidade pendente: {form.pendente}</p>
       <Field label="Quantidade recebida nesta entrega"><input required type="number" min="0.01" max={form.pendente} step="0.01" value={form.quantidade||""} onChange={e=>setForm({...form,quantidade:e.target.value})}/></Field>
       {error && <div className="alert"><AlertTriangle size={15}/>{error}</div>}<div className="modal-actions"><button type="button" className="secondary" onClick={closeModal}>Cancelar</button><button className="primary" disabled={saving||!form.quantidade||Number(form.quantidade)>form.pendente}>{saving?"Registrando...":"Confirmar recebimento"}</button></div>
+    </form></Modal>}
+    {modal === "work" && <Modal title={form.id ? "Editar obra" : "Cadastrar obra"} onClose={closeModal}><form className="operation-form" onSubmit={e=>{e.preventDefault();const payload={codigo:form.codigo.trim(),nome:form.nome.trim(),descricao:form.descricao||null,endereco:form.endereco||null,responsavel_id:form.responsavel_id?Number(form.responsavel_id):null,status:form.status||"ativa"};submit(form.id?"/obras/"+form.id:"/obras/",payload,form.id?"Obra atualizada com sucesso.":"Obra cadastrada com sucesso.",form.id?"PUT":"POST");}}>
+      <div className="form-grid"><Field label="Código"><input required maxLength="30" value={form.codigo||""} onChange={e=>setForm({...form,codigo:e.target.value})} placeholder="OBR-001"/></Field>
+      <Field label="Nome da obra"><input required maxLength="100" value={form.nome||""} onChange={e=>setForm({...form,nome:e.target.value})} placeholder="Ex.: Residencial Horizonte"/></Field>
+      <Field label="Responsável"><select value={form.responsavel_id||""} onChange={e=>setForm({...form,responsavel_id:e.target.value})}><option value="">Não definido</option>{data.usuarios.map(u=><option key={u.id} value={u.id}>{u.nome || u.email || "Usuário #"+u.id}</option>)}</select></Field>
+      <Field label="Status"><select value={form.status||"ativa"} onChange={e=>setForm({...form,status:e.target.value})}><option value="ativa">Ativa</option><option value="paralisada">Paralisada</option><option value="concluida">Concluída</option></select></Field></div>
+      <Field label="Endereço"><input maxLength="200" value={form.endereco||""} onChange={e=>setForm({...form,endereco:e.target.value})} placeholder="Endereço da obra"/></Field>
+      <Field label="Descrição"><textarea rows="3" value={form.descricao||""} onChange={e=>setForm({...form,descricao:e.target.value})} placeholder="Escopo ou observações da obra"/></Field>
+      {!data.usuarios.length && <p className="form-hint">A lista de responsáveis fica disponível para administradores. A obra pode ser cadastrada sem responsável e vinculada posteriormente.</p>}
+      {error && <div className="alert"><AlertTriangle size={15}/>{error}</div>}<div className="modal-actions"><button type="button" className="secondary" onClick={closeModal}>Cancelar</button><button className="primary" disabled={saving}>{saving?"Salvando...":form.id?"Salvar alterações":"Cadastrar obra"}</button></div>
     </form></Modal>}
     {modal === "material" && <Modal title="Cadastrar material" onClose={closeModal}><form className="operation-form" onSubmit={e=>{e.preventDefault();submit("/materiais/",{codigo:form.codigo,nome:form.nome,descricao:form.descricao||null,categoria_id:Number(form.categoria_id),unidade_id:Number(form.unidade_id),estoque_minimo:Number(form.estoque_minimo||0),estoque_maximo:Number(form.estoque_maximo||0),custo_medio:0,ativo:true},"Material cadastrado com sucesso.");}}>
       <div className="form-grid"><Field label="Código"><input required maxLength="30" value={form.codigo||""} onChange={e=>setForm({...form,codigo:e.target.value})}/></Field><Field label="Nome do material"><input required maxLength="100" value={form.nome||""} onChange={e=>setForm({...form,nome:e.target.value})}/></Field>
