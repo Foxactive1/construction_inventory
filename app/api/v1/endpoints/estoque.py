@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from decimal import Decimal
 
-from app.api.deps import get_db, get_current_active_user, require_almoxarife_or_above
+from app.api.deps import get_db, get_current_active_user, require_admin
 from app.schemas import EstoqueCreate, EstoqueUpdate, EstoqueResponse
 from app.services import EstoqueService
 from app.services.exceptions import NotFoundError, DuplicateError
@@ -50,7 +50,7 @@ def get_estoque_by_obra_material(
 def create_estoque(
     data: EstoqueCreate,
     db: Session = Depends(get_db),
-    current_user = Depends(require_almoxarife_or_above),
+    current_user = Depends(require_admin),
 ):
     service = EstoqueService(db)
     try:
@@ -63,7 +63,7 @@ def update_estoque(
     estoque_id: int,
     data: EstoqueUpdate,
     db: Session = Depends(get_db),
-    current_user = Depends(require_almoxarife_or_above),
+    current_user = Depends(require_admin),
 ):
     service = EstoqueService(db)
     try:
@@ -75,10 +75,7 @@ def update_estoque(
 def delete_estoque(
     estoque_id: int,
     db: Session = Depends(get_db),
-    current_user = Depends(require_almoxarife_or_above),
+    current_user = Depends(require_admin),
 ):
     service = EstoqueService(db)
-    try:
-        service.delete(estoque_id)
-    except NotFoundError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+    raise HTTPException(status_code=409, detail="Saldos não podem ser excluídos. Registre um ajuste de inventário para preservar a auditoria.")
