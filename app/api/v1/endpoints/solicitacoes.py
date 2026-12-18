@@ -99,7 +99,7 @@ def update_solicitacao(
         
         if solicitacao.status.value != "pendente" and (current_user.perfil.nome if current_user.perfil else "").lower() != "admin":
             raise HTTPException(status_code=409, detail="Somente solicitações pendentes podem ser editadas.")
-        if current_user.perfil.nome.lower() != "admin":
+        if (current_user.perfil.nome if current_user.perfil else "").lower() != "admin":
             data = data.model_copy(update={
                 "usuario_id": solicitacao.usuario_id,
                 "obra_id": solicitacao.obra_id,
@@ -134,8 +134,7 @@ def delete_solicitacao(
                 detail="Você só pode excluir suas próprias solicitações."
             )
         
-        service.delete(solicitacao_id)
-        logger.info(f"Solicitação {solicitacao_id} deletada por {current_user.email}")
+        raise HTTPException(status_code=409, detail="Solicitações são registros históricos e não podem ser excluídas.")
     except NotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e))
 
