@@ -21,18 +21,6 @@ def list_estoques(
     service = EstoqueService(db)
     return service.get_all(skip=skip, limit=limit)
 
-@router.get("/{estoque_id}", response_model=EstoqueResponse)
-def get_estoque(
-    estoque_id: int,
-    db: Session = Depends(get_db),
-    current_user = Depends(get_current_active_user),
-):
-    service = EstoqueService(db)
-    try:
-        return service.get(estoque_id)
-    except NotFoundError as e:
-        raise HTTPException(status_code=404, detail=str(e))
-
 @router.get("/por-obra-material/", response_model=EstoqueResponse)
 def get_estoque_by_obra_material(
     obra_id: int,
@@ -45,6 +33,20 @@ def get_estoque_by_obra_material(
         return service.get_by_obra_material(obra_id, material_id)
     except NotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e))
+
+
+@router.get("/{estoque_id}", response_model=EstoqueResponse)
+def get_estoque(
+    estoque_id: int,
+    db: Session = Depends(get_db),
+    current_user = Depends(get_current_active_user),
+):
+    service = EstoqueService(db)
+    try:
+        return service.get(estoque_id)
+    except NotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
 
 @router.post("/", response_model=EstoqueResponse, status_code=status.HTTP_201_CREATED)
 def create_estoque(
