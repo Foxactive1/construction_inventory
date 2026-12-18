@@ -12,6 +12,7 @@ from app.api.deps import (
 )
 from app.schemas import SolicitacaoMaterialCreate, SolicitacaoMaterialUpdate, SolicitacaoMaterialResponse
 from app.services import SolicitacaoService
+from app.models.solicitacao import StatusSolicitacao
 from app.services.exceptions import NotFoundError, InvalidStatusTransitionError
 
 logger = logging.getLogger("solicitacoes")
@@ -51,7 +52,7 @@ def create_solicitacao(
     """Cria uma nova solicitação de material."""
     service = SolicitacaoService(db)
     try:
-        payload = data.model_copy(update={"usuario_id": current_user.id, "status": "pendente", "aprovado_por": None})
+        payload = data.model_copy(update={"usuario_id": current_user.id, "status": StatusSolicitacao.PENDENTE, "aprovado_por": None})
         solicitacao = service.create(payload)
         logger.info(f"Solicitação {solicitacao.id} criada por {current_user.email}")
         return solicitacao
