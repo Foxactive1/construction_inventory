@@ -17,7 +17,8 @@ class Settings:
     ALGORITHM = os.getenv("ALGORITHM", "HS256")
     ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "15"))
     REFRESH_TOKEN_EXPIRE_DAYS = int(os.getenv("REFRESH_TOKEN_EXPIRE_DAYS", "7"))
-    CORS_ORIGINS = _csv_env("CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000")
+    CORS_ORIGINS = _csv_env("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000,http://127.0.0.1:3000")
+    CORS_ORIGINS_CONFIGURED = bool(os.getenv("CORS_ORIGINS", "").strip())
     SMTP_HOST = os.getenv("SMTP_HOST", "")
     SMTP_PORT = int(os.getenv("SMTP_PORT", "587"))
     SMTP_USER = os.getenv("SMTP_USER", "")
@@ -36,7 +37,7 @@ class Settings:
         if self.is_production:
             if len(self.SECRET_KEY) < 32:
                 raise RuntimeError("SECRET_KEY deve possuir ao menos 32 caracteres em produção.")
-            if not self.CORS_ORIGINS:
+            if not self.CORS_ORIGINS or not self.CORS_ORIGINS_CONFIGURED:
                 raise RuntimeError("Configure CORS_ORIGINS explicitamente em produção.")
             if self.SECRET_KEY == "dev-secret-key-change-me":
                 raise RuntimeError("SECRET_KEY insegura: configure uma chave exclusiva.")
