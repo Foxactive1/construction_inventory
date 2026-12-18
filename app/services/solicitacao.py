@@ -3,8 +3,8 @@ from decimal import Decimal
 from sqlalchemy.orm import Session
 import logging
 
-from app.models import SolicitacaoMaterial, StatusSolicitacao, Usuario
-from app.schemas import SolicitacaoMaterialCreate, SolicitacaoMaterialUpdate
+from app.models import SolicitacaoMaterial, StatusSolicitacao, Usuario, TipoMovimentacao
+from app.schemas import SolicitacaoMaterialCreate, SolicitacaoMaterialUpdate, MovimentacaoEstoqueCreate
 from app.services.base import BaseService
 from app.services.exceptions import (
     NotFoundError, InvalidStatusTransitionError, ValidationError, InsufficientStockError
@@ -80,7 +80,7 @@ class SolicitacaoService(BaseService[SolicitacaoMaterial, SolicitacaoMaterialCre
 
         # CORREÇÃO: Verifica se aprovador tem perfil adequado
         perfil_nome = aprovador.perfil.nome.lower() if hasattr(aprovador, 'perfil') and aprovador.perfil else ""
-        if perfil_nome not in ("admin", "gerente"):
+        if perfil_nome not in ("admin", "gerente", "gestor"):
             raise ValidationError("Apenas gerentes ou administradores podem aprovar solicitações.")
 
         sol.status = StatusSolicitacao.APROVADA
@@ -140,13 +140,16 @@ class SolicitacaoService(BaseService[SolicitacaoMaterial, SolicitacaoMaterialCre
                 f"Não há estoque para o material {sol.material_id} na obra {sol.obra_id}."
             )
 
-        # CORREÇÃO: Registra quem atendeu
+        # Deduct requested quantity through the stock ledger before closing the request.
+        movement = MovimentacaoEstoqueCreate(
+            obra_id=sol.obra_id,
+            material_id=sol.material_id,
+            tipo=TipoMovimentacao.SAIDA,
+            quantidade=sol.quantidade,
+            observacao=f"Atendimento da solicitação {solicitacao_id}",
+        )
+        estoque_service.movimentar(movement, atendente_id or sol.usuario_id)
         sol.status = StatusSolicitacao.ATENDIDA
-        if atendente_id:
-            # Se o modelo tiver campo atendido_por, descomentar:
-            # sol.atendido_por = atendente_id
-            pass
-
         self.db.commit()
         self.db.refresh(sol)
         logger.info(
