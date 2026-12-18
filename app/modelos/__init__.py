@@ -1,4 +1,4 @@
-# app/models/__init__.py
+# app/models/__init__.py 
 from .base import Base
 
 from .usuario import Perfil, Usuario, ObraUsuario
