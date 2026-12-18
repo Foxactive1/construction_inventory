@@ -41,7 +41,8 @@ def create_contagem(
 ):
     service = ContagemInventarioService(db)
     try:
-        return service.create(data)
+        payload = data.model_copy(update={"usuario_id": current_user.id, "status": StatusContagem.ABERTA})
+        return service.create(payload)
     except NotFoundError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -54,7 +55,9 @@ def update_contagem(
 ):
     service = ContagemInventarioService(db)
     try:
-        return service.update(contagem_id, data)
+        contagem = service.get(contagem_id)
+        payload = data.model_copy(update={"usuario_id": contagem.usuario_id, "status": contagem.status})
+        return service.update(contagem_id, payload)
     except NotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e))
 
@@ -90,7 +93,7 @@ def aprovar_contagem(
 ):
     service = ContagemInventarioService(db)
     try:
-        return service.aprovar(contagem_id)
+        return service.aprovar(contagem_id, current_user.id)
     except (NotFoundError, InvalidStatusTransitionError) as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -102,6 +105,6 @@ def cancelar_contagem(
 ):
     service = ContagemInventarioService(db)
     try:
-        return service.cancelar(contagem_id)
+        return service.cancelar(contagem_id, current_user.id)
     except (NotFoundError, InvalidStatusTransitionError) as e:
         raise HTTPException(status_code=400, detail=str(e))
