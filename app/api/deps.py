@@ -66,6 +66,8 @@ ROLE_LEVELS = {
     "usuario": 1,
     "almoxarife": 2,
     "gerente": 3,
+    "gestor": 3,
+    "operador": 2,
     "admin": 4,
     "administrador": 4,
 }
