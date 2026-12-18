@@ -106,9 +106,9 @@ class ContagemInventarioService(BaseService[ContagemInventario, ContagemInventar
                 from enum import Enum
 
                 tipo_ajuste = (
-                    TipoMovimentacao.AJUSTE_INVENTARIO_ENTRADA
+                    TipoMovimentacao.ENTRADA
                     if item.diferenca > 0
-                    else TipoMovimentacao.AJUSTE_INVENTARIO_SAIDA
+                    else TipoMovimentacao.SAIDA
                 )
 
                 mov_data = MovimentacaoEstoqueCreate(
