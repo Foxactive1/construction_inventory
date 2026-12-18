@@ -68,10 +68,7 @@ def delete_contagem(
     current_user = Depends(require_almoxarife_or_above),
 ):
     service = ContagemInventarioService(db)
-    try:
-        service.delete(contagem_id)
-    except NotFoundError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+    raise HTTPException(status_code=409, detail="Este registro deve ser encerrado ou inativado pelo fluxo operacional para preservar o histórico.")
 
 @router.post("/{contagem_id}/finalizar", response_model=ContagemInventarioResponse)
 def finalizar_contagem(
