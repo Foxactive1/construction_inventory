@@ -6,7 +6,7 @@ from app.models.solicitacao import StatusSolicitacao
 
 class SolicitacaoMaterialBase(BaseModel):
     obra_id: int
-    usuario_id: int  # solicitante
+    usuario_id: int
     material_id: int
     quantidade: Decimal = Field(..., gt=0)
     justificativa: Optional[str] = None
@@ -14,7 +14,10 @@ class SolicitacaoMaterialBase(BaseModel):
     aprovado_por: Optional[int] = None
 
 class SolicitacaoMaterialCreate(SolicitacaoMaterialBase):
-    pass
+    # The API derives the requester from the authenticated JWT, never from client input.
+    usuario_id: Optional[int] = None
+    status: StatusSolicitacao = StatusSolicitacao.PENDENTE
+    aprovado_por: Optional[int] = None
 
 class SolicitacaoMaterialUpdate(BaseModel):
     obra_id: Optional[int] = None
