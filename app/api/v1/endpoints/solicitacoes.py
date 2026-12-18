@@ -14,7 +14,7 @@ from app.schemas import SolicitacaoMaterialCreate, SolicitacaoMaterialUpdate, So
 from app.services import SolicitacaoService
 from app.models.solicitacao import SolicitacaoMaterial
 from app.models.solicitacao import StatusSolicitacao
-from app.services.exceptions import NotFoundError, InvalidStatusTransitionError
+from app.services.exceptions import NotFoundError, InvalidStatusTransitionError, ValidationError
 
 logger = logging.getLogger("solicitacoes")
 
@@ -73,6 +73,8 @@ def create_solicitacao(
         return solicitacao
     except NotFoundError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    except ValidationError as e:
+        raise HTTPException(status_code=409, detail=str(e))
 
 @router.put("/{solicitacao_id}", response_model=SolicitacaoMaterialResponse)
 def update_solicitacao(
@@ -95,7 +97,7 @@ def update_solicitacao(
                 detail="Você só pode editar suas próprias solicitações."
             )
         
-        if solicitacao.status.value != "pendente" and current_user.perfil.nome.lower() != "admin":
+        if solicitacao.status.value != "pendente" and (current_user.perfil.nome if current_user.perfil else "").lower() != "admin":
             raise HTTPException(status_code=409, detail="Somente solicitações pendentes podem ser editadas.")
         if current_user.perfil.nome.lower() != "admin":
             data = data.model_copy(update={
@@ -109,6 +111,8 @@ def update_solicitacao(
         return result
     except NotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e))
+    except ValidationError as e:
+        raise HTTPException(status_code=409, detail=str(e))
 
 @router.delete("/{solicitacao_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_solicitacao(
