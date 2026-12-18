@@ -76,8 +76,12 @@ class EstoqueService(BaseService[Estoque, EstoqueCreate, EstoqueUpdate]):
     def movimentar(
         self, mov_data: MovimentacaoEstoqueCreate, usuario_id: int
     ) -> MovimentacaoEstoque:
-        nested = self.db.begin_nested()
+        self._validate_relations(mov_data.obra_id, mov_data.material_id)
+        usuario = self.db.query(Usuario).filter(Usuario.id == usuario_id).first()
+        if not usuario or not usuario.ativo:
+            raise ValidationError("Usuário responsável pela movimentação inválido ou inativo.")
 
+        nested = self.db.begin_nested()
         try:
             estoque = (
                 self.db.query(Estoque)
@@ -85,7 +89,8 @@ class EstoqueService(BaseService[Estoque, EstoqueCreate, EstoqueUpdate]):
                     Estoque.obra_id == mov_data.obra_id,
                     Estoque.material_id == mov_data.material_id,
                 )
-                # .with_for_update()  # REMOVIDO - SQLite não suporta
+                # Effective on PostgreSQL; SQLite serializes writes at database level.
+                .with_for_update()
                 .first()
             )
 
@@ -158,9 +163,11 @@ class EstoqueService(BaseService[Estoque, EstoqueCreate, EstoqueUpdate]):
 
         except (NotFoundError, InsufficientStockError, ValidationError) as e:
             nested.rollback()
+            self.db.rollback()
             raise e
         except Exception as e:
             nested.rollback()
+            self.db.rollback()
             logger.error(
                 f"Erro interno em movimentar: {type(e).__name__}",
                 exc_info=True
