@@ -74,7 +74,7 @@ class EstoqueService(BaseService[Estoque, EstoqueCreate, EstoqueUpdate]):
             raise NotFoundError(f"Material com ID {material_id} não encontrado.")
 
     def movimentar(
-        self, mov_data: MovimentacaoEstoqueCreate, usuario_id: int
+        self, mov_data: MovimentacaoEstoqueCreate, usuario_id: int, commit: bool = True
     ) -> MovimentacaoEstoque:
         self._validate_relations(mov_data.obra_id, mov_data.material_id)
         usuario = self.db.query(Usuario).filter(Usuario.id == usuario_id).first()
@@ -151,7 +151,8 @@ class EstoqueService(BaseService[Estoque, EstoqueCreate, EstoqueUpdate]):
             self.db.flush()
 
             nested.commit()
-            self.db.commit()
+            if commit:
+                self.db.commit()
             self.db.refresh(mov)
 
             logger.info(
