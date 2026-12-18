@@ -63,7 +63,7 @@ def criar_perfis(session):
 
 def garantir_admin(session, perfis):
     """Garante que o usuário admin exista e tenha um perfil adequado."""
-    admin = session.query(Usuario).filter_by(email="admin@teste.com").first()
+    admin = session.query(Usuario).filter_by(email=os.getenv("SEED_ADMIN_EMAIL", "admin@teste.com")).first()
     if not admin:
         perfil_admin = next((p for p in perfis if p.nome == "admin"), None)
         if not perfil_admin:
