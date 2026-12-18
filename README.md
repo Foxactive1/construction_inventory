@@ -82,6 +82,8 @@ O frontend oferece indicadores e fluxos operacionais para cadastro de materiais,
 
 Perfis desconhecidos ou ausentes são negados por padrão. Em produção, configure `SECRET_KEY` com pelo menos 32 caracteres e `CORS_ORIGINS` com os domínios exatos do frontend.
 
+**Isolamento por obra:** admin acessa todas as obras; qualquer outro usuário só acessa obras onde é membro da equipe (`obras_usuarios`) ou responsável designado. Isso vale para obras, estoque, movimentações, solicitações, pedidos vinculados a obra e inventário — listagens são filtradas e acesso direto a obra alheia retorna 403. Pedidos centrais sem obra continuam visíveis ao criador e ao admin; catálogos globais (materiais, fornecedores) não são isolados. Ao ativar em base existente, vincule cada usuário às suas obras antes, senão ele perde o acesso operacional (o admin mantém acesso total para fazer os vínculos). Quem cria uma obra entra automaticamente na equipe dela.
+
 **Importante:** credenciais, tokens e chaves que já tenham sido versionados devem ser revogados/rotacionados. Remover um arquivo da branch atual não apaga seu histórico Git.
 
 ## Qualidade
