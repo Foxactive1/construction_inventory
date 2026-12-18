@@ -5,10 +5,14 @@ from sqlalchemy.orm import Session
 import logging
 
 from app.api.deps import (
-    get_db, 
-    get_current_active_user, 
+    accessible_obra_ids,
+    get_db,
+    get_current_active_user,
+    has_obra_access,
+    is_admin,
     require_gerente_or_above,
-    require_almoxarife_or_above
+    require_almoxarife_or_above,
+    require_obra_access,
 )
 from app.schemas import SolicitacaoMaterialCreate, SolicitacaoMaterialUpdate, SolicitacaoMaterialResponse
 from app.services import SolicitacaoService
@@ -30,8 +34,18 @@ def list_solicitacoes(
     """Lista solicitações de material."""
     service = SolicitacaoService(db)
     role = (current_user.perfil.nome if current_user.perfil else "").lower()
-    if role in {"admin", "gerente", "gestor", "almoxarife"}:
+    if is_admin(current_user):
         return service.get_all(skip=skip, limit=limit)
+    if role in {"gerente", "gestor", "almoxarife", "operador"}:
+        allowed = accessible_obra_ids(db, current_user)
+        return (
+            db.query(SolicitacaoMaterial)
+            .filter(SolicitacaoMaterial.obra_id.in_(allowed))
+            .order_by(SolicitacaoMaterial.id.desc())
+            .offset(max(skip, 0))
+            .limit(min(max(limit, 1), 1000))
+            .all()
+        )
     return (
         db.query(SolicitacaoMaterial)
         .filter(SolicitacaoMaterial.usuario_id == current_user.id)
@@ -52,7 +66,10 @@ def get_solicitacao(
     try:
         solicitacao = service.get(solicitacao_id)
         role = (current_user.perfil.nome if current_user.perfil else "").lower()
-        if solicitacao.usuario_id != current_user.id and role not in {"admin", "gerente", "gestor", "almoxarife"}:
+        if solicitacao.usuario_id != current_user.id and not (
+            role in {"admin", "gerente", "gestor", "almoxarife", "operador"}
+            and has_obra_access(db, current_user, solicitacao.obra_id)
+        ):
             raise HTTPException(status_code=403, detail="Você não tem acesso a esta solicitação.")
         return solicitacao
     except NotFoundError as e:
@@ -65,6 +82,7 @@ def create_solicitacao(
     current_user = Depends(get_current_active_user),
 ):
     """Cria uma nova solicitação de material."""
+    require_obra_access(db, current_user, data.obra_id)
     service = SolicitacaoService(db)
     try:
         payload = data.model_copy(update={"usuario_id": current_user.id, "status": StatusSolicitacao.PENDENTE, "aprovado_por": None})
@@ -149,6 +167,7 @@ def aprovar_solicitacao(
     """Aprova uma solicitação. Requer perfil de gerente ou superior."""
     service = SolicitacaoService(db)
     try:
+        require_obra_access(db, current_user, service.get(solicitacao_id).obra_id)
         result = service.aprovar(solicitacao_id, current_user.id)
         logger.info(
             f"Solicitação {solicitacao_id} aprovada por {current_user.email}"
@@ -166,6 +185,7 @@ def recusar_solicitacao(
     """Recusa uma solicitação. Requer perfil de gerente ou superior."""
     service = SolicitacaoService(db)
     try:
+        require_obra_access(db, current_user, service.get(solicitacao_id).obra_id)
         result = service.recusar(solicitacao_id, current_user.id)
         logger.info(
             f"Solicitação {solicitacao_id} recusada por {current_user.email}"

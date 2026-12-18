@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.database import SessionLocal
-from app.models import Usuario
+from app.models import Obra, ObraUsuario, Usuario
 from app.services import UsuarioService
 from app.services.exceptions import NotFoundError
 
@@ -99,3 +99,46 @@ def require_gerente_or_above(
 
 def require_admin(current_user: Usuario = Depends(get_current_user)) -> Usuario:
     return _require_level(current_user, 4, "Permissão insuficiente: perfil administrador.")
+
+
+# --- Per-obra isolation -------------------------------------------------
+# Admins access every obra. Any other user only accesses obras where they
+# are a team member (ObraUsuario) or the designated responsavel. Unknown
+# profiles keep the deny-by-default behavior of the role checks above.
+
+def is_admin(user: Usuario) -> bool:
+    return _role_level(user) >= 4
+
+
+def accessible_obra_ids(db: Session, user: Usuario):
+    """None means unrestricted (admin); otherwise the set of obra ids."""
+    if is_admin(user):
+        return None
+    member_ids = {
+        row[0]
+        for row in db.query(ObraUsuario.obra_id)
+        .filter(ObraUsuario.usuario_id == user.id)
+        .all()
+    }
+    responsavel_ids = {
+        row[0]
+        for row in db.query(Obra.id)
+        .filter(Obra.responsavel_id == user.id)
+        .all()
+    }
+    return member_ids | responsavel_ids
+
+
+def has_obra_access(db: Session, user: Usuario, obra_id) -> bool:
+    if obra_id is None:
+        return False
+    allowed = accessible_obra_ids(db, user)
+    return allowed is None or obra_id in allowed
+
+
+def require_obra_access(db: Session, user: Usuario, obra_id) -> None:
+    if not has_obra_access(db, user, obra_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Você não tem acesso a esta obra.",
+        )

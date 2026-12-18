@@ -4,7 +4,8 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from decimal import Decimal
 
-from app.api.deps import get_db, get_current_active_user, require_admin
+from app.api.deps import accessible_obra_ids, get_db, get_current_active_user, require_admin, require_obra_access
+from app.models import Estoque
 from app.schemas import EstoqueCreate, EstoqueUpdate, EstoqueResponse
 from app.services import EstoqueService
 from app.services.exceptions import NotFoundError, DuplicateError
@@ -18,8 +19,16 @@ def list_estoques(
     db: Session = Depends(get_db),
     current_user = Depends(get_current_active_user),
 ):
-    service = EstoqueService(db)
-    return service.get_all(skip=skip, limit=limit)
+    allowed = accessible_obra_ids(db, current_user)
+    query = db.query(Estoque)
+    if allowed is not None:
+        query = query.filter(Estoque.obra_id.in_(allowed))
+    return (
+        query.order_by(Estoque.id.desc())
+        .offset(max(skip, 0))
+        .limit(min(max(limit, 1), 1000))
+        .all()
+    )
 
 @router.get("/por-obra-material/", response_model=EstoqueResponse)
 def get_estoque_by_obra_material(
@@ -28,6 +37,7 @@ def get_estoque_by_obra_material(
     db: Session = Depends(get_db),
     current_user = Depends(get_current_active_user),
 ):
+    require_obra_access(db, current_user, obra_id)
     service = EstoqueService(db)
     try:
         return service.get_by_obra_material(obra_id, material_id)
@@ -43,7 +53,9 @@ def get_estoque(
 ):
     service = EstoqueService(db)
     try:
-        return service.get(estoque_id)
+        estoque = service.get(estoque_id)
+        require_obra_access(db, current_user, estoque.obra_id)
+        return estoque
     except NotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e))
 
