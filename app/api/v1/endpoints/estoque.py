@@ -54,11 +54,10 @@ def create_estoque(
     db: Session = Depends(get_db),
     current_user = Depends(require_admin),
 ):
-    service = EstoqueService(db)
-    try:
-        return service.create(data)
-    except (NotFoundError, DuplicateError) as e:
-        raise HTTPException(status_code=400, detail=str(e))
+    raise HTTPException(
+        status_code=409,
+        detail="Crie saldos por meio de movimentações de entrada para manter o razão de estoque íntegro.",
+    )
 
 @router.put("/{estoque_id}", response_model=EstoqueResponse)
 def update_estoque(
@@ -67,11 +66,10 @@ def update_estoque(
     db: Session = Depends(get_db),
     current_user = Depends(require_admin),
 ):
-    service = EstoqueService(db)
-    try:
-        return service.update(estoque_id, data)
-    except NotFoundError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+    raise HTTPException(
+        status_code=409,
+        detail="Alterações de saldo devem ser registradas como movimentações ou ajustes de inventário.",
+    )
 
 @router.delete("/{estoque_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_estoque(
