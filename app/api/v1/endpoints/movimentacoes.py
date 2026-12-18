@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_db, get_current_active_user
+from app.api.deps import get_db, require_almoxarife_or_above
 from app.schemas import MovimentacaoEstoqueCreate, MovimentacaoEstoqueResponse
 from app.services import EstoqueService
 from app.services.exceptions import (
@@ -23,7 +23,7 @@ router = APIRouter()
 def create_movimentacao(
     data: MovimentacaoEstoqueCreate,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_active_user),
+    current_user=Depends(require_almoxarife_or_above),
 ):
     service = EstoqueService(db)
     try:
