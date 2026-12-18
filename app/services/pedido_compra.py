@@ -1,12 +1,19 @@
 # app/services/pedido_compra.py
 from decimal import Decimal
-from sqlalchemy.orm import Session
 import logging
 
-from app.models import PedidoCompra, ItemPedidoCompra, StatusPedidoCompra, Material
-from app.schemas import PedidoCompraCreate, PedidoCompraUpdate
+from sqlalchemy.orm import Session
+
+from app.models import (
+    PedidoCompra, ItemPedidoCompra, StatusPedidoCompra, Material, Fornecedor, Obra, Usuario,
+    TipoMovimentacao,
+)
+from app.schemas import PedidoCompraCreate, PedidoCompraUpdate, MovimentacaoEstoqueCreate
 from app.services.base import BaseService
-from app.services.exceptions import NotFoundError, InvalidStatusTransitionError, ValidationError
+from app.services.estoque import EstoqueService
+from app.services.exceptions import (
+    NotFoundError, InvalidStatusTransitionError, ValidationError,
+)
 
 logger = logging.getLogger("pedido_compra")
 
@@ -16,174 +23,139 @@ class PedidoCompraService(BaseService[PedidoCompra, PedidoCompraCreate, PedidoCo
         super().__init__(PedidoCompra, db)
 
     def create(self, data: PedidoCompraCreate) -> PedidoCompra:
-        """
-        Cria um novo pedido de compra.
-        CORREÇÕES:
-        - Verifica duplicidade de número de pedido
-        - Valida fornecedor, obra e usuário
-        - Valida itens (material existe, quantidade > 0)
-        - Calcula valor total
-        """
-        # Valida fornecedor, obra (opcional) e usuário
-        self._validate_relations(data.fornecedor_id, data.obra_id, data.usuario_id)
-
-        # CORREÇÃO: Verifica duplicidade de número de pedido
-        if hasattr(data, 'numero') and data.numero:
-            existente = (
-                self.db.query(PedidoCompra)
-                .filter(PedidoCompra.numero == data.numero)
-                .first()
-            )
-            if existente:
-                raise ValidationError(f"Pedido com número {data.numero} já existe.")
-
-        # Valida itens
+        fornecedor = self.db.query(Fornecedor).filter(Fornecedor.id == data.fornecedor_id).first()
+        if not fornecedor or not fornecedor.ativo:
+            raise NotFoundError("Fornecedor não encontrado ou inativo.")
+        if data.obra_id is None:
+            raise ValidationError("Informe a obra de destino para permitir o recebimento no estoque.")
+        obra = self.db.query(Obra).filter(Obra.id == data.obra_id).first()
+        if not obra:
+            raise NotFoundError(f"Obra {data.obra_id} não encontrada.")
+        usuario = self.db.query(Usuario).filter(Usuario.id == data.usuario_id).first()
+        if not usuario or not usuario.ativo:
+            raise ValidationError("Usuário responsável pelo pedido inválido ou inativo.")
         if not data.itens:
-            raise ValidationError("Pedido deve ter pelo menos um item.")
-
-        valor_total = Decimal("0")
+            raise ValidationError("Pedido deve conter ao menos um item.")
         for item in data.itens:
             material = self.db.query(Material).filter(Material.id == item.material_id).first()
-            if not material:
-                raise NotFoundError(f"Material {item.material_id} não encontrado.")
-            if item.quantidade <= 0:
-                raise ValidationError("Quantidade do item deve ser positiva.")
-            if hasattr(item, 'valor_unitario') and item.valor_unitario is not None:
-                if item.valor_unitario < 0:
-                    raise ValidationError("Valor unitário não pode ser negativo.")
-                valor_total += item.quantidade * item.valor_unitario
+            if not material or not material.ativo:
+                raise NotFoundError(f"Material {item.material_id} não encontrado ou inativo.")
+            if item.quantidade <= 0 or item.valor_unitario < 0:
+                raise ValidationError("Quantidade deve ser positiva e valor unitário não pode ser negativo.")
 
-        # Cria o pedido sem itens
-        pedido_data = data.model_dump(exclude={"itens"})
-        pedido_data["valor_total"] = valor_total
-        pedido = PedidoCompra(**pedido_data)
-        self.db.add(pedido)
-        self.db.flush()  # para obter ID
-
-        # Cria itens
-        for item_data in data.itens:
-            item = ItemPedidoCompra(
-                pedido_id=pedido.id,
-                **item_data.model_dump()
-            )
-            self.db.add(item)
-
-        self.db.commit()
-        self.db.refresh(pedido)
-        logger.info(f"Pedido {pedido.id} criado. Valor total: {valor_total}")
-        return pedido
-
-    def _validate_relations(self, fornecedor_id: int, obra_id: int, usuario_id: int):
-        from app.models import Fornecedor, Obra, Usuario
-        if not self.db.query(Fornecedor).filter(Fornecedor.id == fornecedor_id).first():
-            raise NotFoundError(f"Fornecedor {fornecedor_id} não encontrado.")
-        if obra_id:
-            if not self.db.query(Obra).filter(Obra.id == obra_id).first():
-                raise NotFoundError(f"Obra {obra_id} não encontrada.")
-        if not self.db.query(Usuario).filter(Usuario.id == usuario_id).first():
-            raise NotFoundError(f"Usuário {usuario_id} não encontrado.")
+        pedido = PedidoCompra(
+            fornecedor_id=data.fornecedor_id,
+            obra_id=data.obra_id,
+            usuario_id=data.usuario_id,
+            status=StatusPedidoCompra.RASCUNHO,
+            observacao=data.observacao,
+        )
+        try:
+            self.db.add(pedido)
+            self.db.flush()
+            for item_data in data.itens:
+                self.db.add(ItemPedidoCompra(
+                    pedido_id=pedido.id,
+                    material_id=item_data.material_id,
+                    quantidade=item_data.quantidade,
+                    valor_unitario=item_data.valor_unitario,
+                    quantidade_recebida=Decimal("0"),
+                ))
+            self.db.commit()
+            self.db.refresh(pedido)
+            return pedido
+        except Exception:
+            self.db.rollback()
+            logger.exception("Falha ao criar pedido de compra")
+            raise
 
     def update(self, id: int, data: PedidoCompraUpdate) -> PedidoCompra:
-        """Atualiza dados básicos do pedido (não itens)."""
+        pedido = self.get(id)
+        if pedido.status != StatusPedidoCompra.RASCUNHO:
+            raise InvalidStatusTransitionError("Somente pedidos em rascunho podem ser editados.")
+        updates = data.model_dump(exclude_unset=True)
+        if "status" in updates or "usuario_id" in updates:
+            raise ValidationError("Status e usuário responsável são controlados pelo fluxo operacional.")
+        if "fornecedor_id" in updates:
+            fornecedor = self.db.query(Fornecedor).filter(Fornecedor.id == updates["fornecedor_id"]).first()
+            if not fornecedor or not fornecedor.ativo:
+                raise NotFoundError("Fornecedor não encontrado ou inativo.")
+        if "obra_id" in updates:
+            obra = self.db.query(Obra).filter(Obra.id == updates["obra_id"]).first()
+            if not obra:
+                raise NotFoundError("Obra não encontrada.")
         return super().update(id, data)
 
     def alterar_status(
-        self, pedido_id: int, novo_status: StatusPedidoCompra, usuario_id: int = None
+        self, pedido_id: int, novo_status: StatusPedidoCompra, usuario_id: int | None = None
     ) -> PedidoCompra:
-        """
-        Altera o status de um pedido.
-        CORREÇÕES:
-        - Registra quem alterou o status
-        - Valida transições de status mais rigorosamente
-        """
         pedido = self.get(pedido_id)
-
-        # Máquina de estados completa
-        transicoes_permitidas = {
-            StatusPedidoCompra.RASCUNHO: [
-                StatusPedidoCompra.ENVIADO, StatusPedidoCompra.CANCELADO
-            ],
-            StatusPedidoCompra.ENVIADO: [
-                StatusPedidoCompra.RECEBIDO_PARCIAL,
-                StatusPedidoCompra.RECEBIDO_TOTAL,
-                StatusPedidoCompra.CANCELADO
-            ],
-            StatusPedidoCompra.RECEBIDO_PARCIAL: [
-                StatusPedidoCompra.RECEBIDO_TOTAL,
-                StatusPedidoCompra.CANCELADO
-            ],
-            StatusPedidoCompra.RECEBIDO_TOTAL: [],
-            StatusPedidoCompra.CANCELADO: [],
-        }
-
-        if pedido.status == StatusPedidoCompra.CANCELADO:
-            raise InvalidStatusTransitionError("Pedido cancelado não pode ser alterado.")
-
-        if novo_status not in transicoes_permitidas.get(pedido.status, []):
+        if novo_status == StatusPedidoCompra.ENVIADO and pedido.status == StatusPedidoCompra.RASCUNHO:
+            pedido.status = StatusPedidoCompra.ENVIADO
+        elif novo_status == StatusPedidoCompra.CANCELADO and pedido.status in (
+            StatusPedidoCompra.RASCUNHO, StatusPedidoCompra.ENVIADO
+        ) and not any(item.quantidade_recebida > 0 for item in pedido.itens):
+            pedido.status = StatusPedidoCompra.CANCELADO
+        else:
             raise InvalidStatusTransitionError(
-                f"Transição de '{pedido.status.value}' para '{novo_status.value}' não permitida."
+                "A transição solicitada não é permitida. Recebimento parcial/total é automático."
             )
-
-        pedido.status = novo_status
-        # CORREÇÃO: Registra quem alterou (se o modelo tiver o campo)
-        if usuario_id and hasattr(pedido, 'status_alterado_por'):
-            pedido.status_alterado_por = usuario_id
-
         self.db.commit()
         self.db.refresh(pedido)
-        logger.info(
-            f"Pedido {pedido_id} status alterado para {novo_status.value} "
-            f"por usuário {usuario_id}"
-        )
+        logger.info("Pedido %s alterado para %s por usuário %s", pedido_id, novo_status.value, usuario_id)
         return pedido
 
     def receber_item(
-        self, item_id: int, quantidade_recebida: Decimal, usuario_id: int = None
+        self, item_id: int, quantidade_recebida: Decimal, usuario_id: int
     ) -> ItemPedidoCompra:
-        """
-        Registra recebimento parcial ou total de um item.
-        CORREÇÕES:
-        - Verifica se pedido está no status correto
-        - Registra quem recebeu
-        - Atualiza estoque automaticamente
-        """
-        item = self.db.query(ItemPedidoCompra).filter(ItemPedidoCompra.id == item_id).first()
-        if not item:
-            raise NotFoundError(f"Item {item_id} não encontrado.")
-
-        pedido = item.pedido
-
-        # CORREÇÃO: Verifica status do pedido
-        if pedido.status not in (
-            StatusPedidoCompra.ENVIADO,
-            StatusPedidoCompra.RECEBIDO_PARCIAL,
-        ):
-            raise InvalidStatusTransitionError(
-                f"Não é possível receber itens de um pedido com status '{pedido.status.value}'."
-            )
-
         if quantidade_recebida <= 0:
             raise ValidationError("Quantidade recebida deve ser positiva.")
-        if item.quantidade_recebida + quantidade_recebida > item.quantidade:
-            raise ValidationError("Quantidade recebida excede o pedido.")
-
-        item.quantidade_recebida += quantidade_recebida
-
-        # CORREÇÃO: Registra quem recebeu
-        if usuario_id and hasattr(item, 'recebido_por'):
-            item.recebido_por = usuario_id
-
-        # Atualiza status do pedido
-        todos_recebidos = all(i.quantidade_recebida >= i.quantidade for i in pedido.itens)
-        if todos_recebidos:
-            pedido.status = StatusPedidoCompra.RECEBIDO_TOTAL
-        elif any(i.quantidade_recebida > 0 for i in pedido.itens):
-            pedido.status = StatusPedidoCompra.RECEBIDO_PARCIAL
-
-        self.db.commit()
-        self.db.refresh(item)
-        logger.info(
-            f"Item {item_id} recebido: qtd={quantidade_recebida}, "
-            f"usuario={usuario_id}, pedido_status={pedido.status.value}"
+        item = (
+            self.db.query(ItemPedidoCompra)
+            .filter(ItemPedidoCompra.id == item_id)
+            .with_for_update()
+            .first()
         )
-        return item
+        if not item:
+            raise NotFoundError(f"Item {item_id} não encontrado.")
+        pedido = (
+            self.db.query(PedidoCompra)
+            .filter(PedidoCompra.id == item.pedido_id)
+            .with_for_update()
+            .first()
+        )
+        if pedido.status not in (StatusPedidoCompra.ENVIADO, StatusPedidoCompra.RECEBIDO_PARCIAL):
+            raise InvalidStatusTransitionError("Somente pedidos enviados ou parcialmente recebidos aceitam recebimento.")
+        if pedido.obra_id is None:
+            raise ValidationError("Pedido sem obra de destino não pode atualizar estoque.")
+        if item.quantidade_recebida + quantidade_recebida > item.quantidade:
+            raise ValidationError("Quantidade recebida excede a quantidade pendente do item.")
+
+        movement = MovimentacaoEstoqueCreate(
+            obra_id=pedido.obra_id,
+            material_id=item.material_id,
+            tipo=TipoMovimentacao.ENTRADA,
+            quantidade=quantidade_recebida,
+            valor_unitario=item.valor_unitario,
+            documento=f"PC-{pedido.id}/ITEM-{item.id}",
+            observacao=f"Recebimento de pedido de compra #{pedido.id}",
+        )
+        try:
+            # Ledger movement and purchase item share the same database transaction.
+            EstoqueService(self.db).movimentar(movement, usuario_id, commit=False)
+            item.quantidade_recebida += quantidade_recebida
+            if all(i.quantidade_recebida >= i.quantidade for i in pedido.itens):
+                pedido.status = StatusPedidoCompra.RECEBIDO_TOTAL
+            else:
+                pedido.status = StatusPedidoCompra.RECEBIDO_PARCIAL
+            self.db.commit()
+            self.db.refresh(item)
+            logger.info(
+                "Recebimento item=%s quantidade=%s usuário=%s pedido_status=%s",
+                item_id, quantidade_recebida, usuario_id, pedido.status.value,
+            )
+            return item
+        except Exception:
+            self.db.rollback()
+            logger.exception("Falha transacional no recebimento do pedido %s", pedido.id)
+            raise
