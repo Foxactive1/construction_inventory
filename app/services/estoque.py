@@ -100,7 +100,6 @@ class EstoqueService(BaseService[Estoque, EstoqueCreate, EstoqueUpdate]):
                     "transferencia_entrada",
                     "ajuste_inventario",
                 ]:
-                    nested.rollback()
                     raise ValidationError(
                         "Não é possível dar saída sem estoque existente."
                     )
@@ -115,7 +114,6 @@ class EstoqueService(BaseService[Estoque, EstoqueCreate, EstoqueUpdate]):
 
             if mov_data.tipo.value in ["saida", "transferencia_saida"]:
                 if estoque.quantidade < mov_data.quantidade:
-                    nested.rollback()
                     raise InsufficientStockError(
                         f"Saldo insuficiente: {estoque.quantidade} disponível, "
                         f"{mov_data.quantidade} solicitado."
