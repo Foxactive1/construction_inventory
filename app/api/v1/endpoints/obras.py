@@ -4,7 +4,13 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
-from app.api.deps import get_db, get_current_active_user, require_gerente_or_above
+from app.api.deps import (
+    accessible_obra_ids,
+    get_db,
+    get_current_active_user,
+    require_gerente_or_above,
+    require_obra_access,
+)
 from app.schemas import ObraCreate, ObraUpdate, ObraResponse, ObraUsuarioCreate, ObraUsuarioResponse
 from app.services import ObraService
 from app.models import Obra, ObraUsuario, Usuario
@@ -19,8 +25,16 @@ def list_obras(
     db: Session = Depends(get_db),
     current_user = Depends(get_current_active_user),
 ):
-    service = ObraService(db)
-    return service.get_all(skip=skip, limit=limit)
+    allowed = accessible_obra_ids(db, current_user)
+    query = db.query(Obra)
+    if allowed is not None:
+        query = query.filter(Obra.id.in_(allowed))
+    return (
+        query.order_by(Obra.id.desc())
+        .offset(max(skip, 0))
+        .limit(min(max(limit, 1), 1000))
+        .all()
+    )
 
 @router.get("/{obra_id}", response_model=ObraResponse)
 def get_obra(
@@ -28,6 +42,7 @@ def get_obra(
     db: Session = Depends(get_db),
     current_user = Depends(get_current_active_user),
 ):
+    require_obra_access(db, current_user, obra_id)
     service = ObraService(db)
     try:
         return service.get(obra_id)
@@ -42,7 +57,12 @@ def create_obra(
 ):
     service = ObraService(db)
     try:
-        return service.create(data)
+        obra = service.create(data)
+        # Creator keeps access to the obra they just created.
+        db.add(ObraUsuario(obra_id=obra.id, usuario_id=current_user.id, papel="gestor"))
+        db.commit()
+        db.refresh(obra)
+        return obra
     except (NotFoundError, DuplicateError) as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -53,6 +73,7 @@ def update_obra(
     db: Session = Depends(get_db),
     current_user = Depends(require_gerente_or_above),
 ):
+    require_obra_access(db, current_user, obra_id)
     service = ObraService(db)
     try:
         return service.update(obra_id, data)
@@ -67,7 +88,7 @@ def delete_obra(
     db: Session = Depends(get_db),
     current_user = Depends(require_gerente_or_above),
 ):
-    service = ObraService(db)
+    require_obra_access(db, current_user, obra_id)
     raise HTTPException(status_code=409, detail="Este registro deve ser encerrado ou inativado pelo fluxo operacional para preservar o histórico.")
 
 @router.get("/{obra_id}/usuarios", response_model=List[ObraUsuarioResponse])
@@ -76,6 +97,7 @@ def list_obra_usuarios(
     db: Session = Depends(get_db),
     current_user = Depends(get_current_active_user),
 ):
+    require_obra_access(db, current_user, obra_id)
     obra = db.query(Obra).filter(Obra.id == obra_id).first()
     if not obra:
         raise HTTPException(status_code=404, detail="Obra não encontrada.")
@@ -106,6 +128,7 @@ def add_obra_usuario(
     db: Session = Depends(get_db),
     current_user = Depends(require_gerente_or_above),
 ):
+    require_obra_access(db, current_user, obra_id)
     obra = db.query(Obra).filter(Obra.id == obra_id).first()
     if not obra:
         raise HTTPException(status_code=404, detail="Obra não encontrada.")
@@ -143,6 +166,7 @@ def remove_obra_usuario(
     db: Session = Depends(get_db),
     current_user = Depends(require_gerente_or_above),
 ):
+    require_obra_access(db, current_user, obra_id)
     membership = db.query(ObraUsuario).filter(
         ObraUsuario.obra_id == obra_id,
         ObraUsuario.usuario_id == usuario_id,
