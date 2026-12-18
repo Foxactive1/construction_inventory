@@ -27,7 +27,7 @@ class ItemPedidoCompraResponse(ItemPedidoCompraBase):
 class PedidoCompraBase(BaseModel):
     fornecedor_id: int
     obra_id: Optional[int] = None
-    usuario_id: int
+    usuario_id: Optional[int] = None
     status: StatusPedidoCompra = StatusPedidoCompra.RASCUNHO
     observacao: Optional[str] = None
 

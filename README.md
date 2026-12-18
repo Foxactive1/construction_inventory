@@ -69,9 +69,9 @@ npm install
 npm run dev
 ```
 
-Configure `VITE_API_BASE_URL` para a URL da API, incluindo `/api/v1`. O painel autentica no endpoint OAuth2 de login e consome as rotas de obras, materiais, estoque, solicitações e pedidos.
+Configure `VITE_API_BASE_URL` para a URL da API, incluindo `/api/v1`. O painel autentica no endpoint OAuth2 de login e consome as rotas de obras, materiais, estoque, solicitações, fornecedores e pedidos.
 
-O frontend desta entrega oferece consulta e indicadores. Operações de escrita continuam disponíveis pela API, sob as políticas RBAC; formulários operacionais de escrita serão adicionados após validação dos fluxos e contratos.
+O frontend oferece indicadores e fluxos operacionais para cadastro de materiais, movimentações de estoque, solicitações, fornecedores, pedidos de compra e recebimentos. A API permanece como autoridade para autenticação, RBAC e validação das regras de negócio.
 
 ## Segurança e perfis
 
@@ -103,7 +103,7 @@ Prefixo: `/api/v1`
 - `/estoque/`
 - `/movimentacoes/`
 - `/solicitacoes/`
-- `/pedidos/`
+- `/pedidos/` (criação, status e recebimento parcial/total)\n- `/fornecedores/`
 - `/inventario/`
 - `/auditoria/`
 

@@ -150,25 +150,29 @@ class FornecedorService(BaseService[Fornecedor, FornecedorCreate, FornecedorUpda
 
     def _validar_cnpj(self, cnpj: str) -> bool:
         """Valida formato e dígitos verificadores do CNPJ."""
-        cnpj = re.sub(r"[^0-9]", "", cnpj)
-        if len(cnpj) != 14:
+        cnpj = re.sub(r"[^0-9A-Za-z]", "", cnpj or "").upper()
+        if len(cnpj) != 14 or not cnpj[:12].isalnum() or not cnpj[12:].isdigit():
             return False
         if cnpj == cnpj[0] * 14:
             return False
-        # Validação dos dígitos verificadores
-        def calc_dv(cnpj, pos):
+
+        # Receita Federal: ASCII - 48 (A=17 ... Z=42), módulo 11.
+        def calc_dv(value, pos):
             pesos = [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2] if pos == 1 else [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]
-            soma = sum(int(cnpj[i]) * pesos[i] for i in range(len(pesos)))
-            dv = 11 - (soma % 11)
-            return 0 if dv >= 10 else dv
+            soma = sum((ord(value[i]) - 48) * pesos[i] for i in range(len(pesos)))
+            resto = soma % 11
+            return 0 if resto < 2 else 11 - resto
+
         return calc_dv(cnpj, 1) == int(cnpj[12]) and calc_dv(cnpj, 2) == int(cnpj[13])
 
     def create(self, data: FornecedorCreate) -> Fornecedor:
         """CORREÇÃO: Valida CNPJ antes de criar."""
-        if data.cnpj and not self._validar_cnpj(data.cnpj):
-            raise ValidationError(f"CNPJ {data.cnpj} é inválido.")
-        
-        existente = self.db.query(Fornecedor).filter(Fornecedor.cnpj == data.cnpj).first()
+        cnpj = re.sub(r"[^0-9A-Za-z]", "", data.cnpj or "").upper()
+        if not self._validar_cnpj(cnpj):
+            raise ValidationError("CNPJ inválido.")
+        data = data.model_copy(update={"cnpj": cnpj})
+
+        existente = self.db.query(Fornecedor).filter(Fornecedor.cnpj == cnpj).first()
         if existente:
             raise DuplicateError(f"Fornecedor com CNPJ {data.cnpj} já existe.")
         
@@ -178,15 +182,17 @@ class FornecedorService(BaseService[Fornecedor, FornecedorCreate, FornecedorUpda
         """CORREÇÃO: Valida CNPJ se estiver sendo alterado."""
         update_data = data.model_dump(exclude_unset=True)
         if "cnpj" in update_data and update_data["cnpj"]:
-            if not self._validar_cnpj(update_data["cnpj"]):
-                raise ValidationError(f"CNPJ {update_data['cnpj']} é inválido.")
+            cnpj = re.sub(r"[^0-9A-Za-z]", "", update_data["cnpj"]).upper()
+            if not self._validar_cnpj(cnpj):
+                raise ValidationError("CNPJ inválido.")
             existente = (
                 self.db.query(Fornecedor)
-                .filter(Fornecedor.cnpj == update_data["cnpj"], Fornecedor.id != id)
+                .filter(Fornecedor.cnpj == cnpj, Fornecedor.id != id)
                 .first()
             )
             if existente:
-                raise DuplicateError(f"Fornecedor com CNPJ {update_data['cnpj']} já existe.")
+                raise DuplicateError("Já existe fornecedor cadastrado com este CNPJ.")
+            data = data.model_copy(update={"cnpj": cnpj})
         return super().update(id, data)
 
     def get_by_cnpj(self, cnpj: str) -> Fornecedor:
