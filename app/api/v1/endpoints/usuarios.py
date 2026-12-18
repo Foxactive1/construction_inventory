@@ -3,7 +3,7 @@ from typing import List
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_db, get_current_active_user
+from app.api.deps import get_db, require_admin
 from app.schemas import UsuarioCreate, UsuarioUpdate, UsuarioResponse
 from app.services import UsuarioService
 from app.services.exceptions import NotFoundError, DuplicateError
@@ -15,7 +15,7 @@ def list_usuarios(
     skip: int = 0,
     limit: int = 100,
     db: Session = Depends(get_db),
-    current_user = Depends(get_current_active_user),
+    current_user = Depends(require_admin),
 ):
     service = UsuarioService(db)
     return service.get_all(skip=skip, limit=limit)
@@ -24,7 +24,7 @@ def list_usuarios(
 def get_usuario(
     usuario_id: int,
     db: Session = Depends(get_db),
-    current_user = Depends(get_current_active_user),
+    current_user = Depends(require_admin),
 ):
     service = UsuarioService(db)
     try:
@@ -36,7 +36,7 @@ def get_usuario(
 def create_usuario(
     data: UsuarioCreate,
     db: Session = Depends(get_db),
-    current_user = Depends(get_current_active_user),
+    current_user = Depends(require_admin),
 ):
     service = UsuarioService(db)
     try:
@@ -49,7 +49,7 @@ def update_usuario(
     usuario_id: int,
     data: UsuarioUpdate,
     db: Session = Depends(get_db),
-    current_user = Depends(get_current_active_user),
+    current_user = Depends(require_admin),
 ):
     service = UsuarioService(db)
     try:
@@ -63,7 +63,7 @@ def update_usuario(
 def delete_usuario(
     usuario_id: int,
     db: Session = Depends(get_db),
-    current_user = Depends(get_current_active_user),
+    current_user = Depends(require_admin),
 ):
     service = UsuarioService(db)
     try:
