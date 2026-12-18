@@ -12,11 +12,14 @@ from pathlib import Path
 from datetime import datetime, date
 
 # Adiciona a raiz do projeto ao sys.path
-ROOT_DIR = Path(__file__).resolve().parent.parent
+ROOT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT_DIR))
 
 # Importações da aplicação
 from app.core.database import SessionLocal, engine, Base
+from app.services.usuario import pwd_context
+import os
+
 from app.models import (
     Perfil,
     Usuario,
@@ -67,16 +70,19 @@ def garantir_admin(session, perfis):
             perfil_admin = Perfil(nome="admin", descricao="Administrador", permissoes={"admin": True})
             session.add(perfil_admin)
             session.flush()
+        admin_password = os.getenv("SEED_ADMIN_PASSWORD", "")
+        if len(admin_password) < 12:
+            raise RuntimeError("Defina SEED_ADMIN_PASSWORD com pelo menos 12 caracteres.")
         admin = Usuario(
             nome="Administrador",
-            email="admin@teste.com",
-            senha="admin123",  # em produção, use hash!
+            email=os.getenv("SEED_ADMIN_EMAIL", "admin@teste.com"),
+            senha_hash=pwd_context.hash(admin_password),
             perfil_id=perfil_admin.id,
             ativo=True,
         )
         session.add(admin)
         session.flush()
-        print("Usuário admin criado: admin@teste.com / admin123")
+        print("Usuário administrador criado. Credenciais não são exibidas por segurança.")
     else:
         if not admin.perfil_id:
             perfil_admin = next((p for p in perfis if p.nome == "admin"), None)
