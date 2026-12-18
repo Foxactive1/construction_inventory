@@ -2,10 +2,12 @@
 from typing import List
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
 
 from app.api.deps import get_db, get_current_active_user, require_gerente_or_above
-from app.schemas import ObraCreate, ObraUpdate, ObraResponse
+from app.schemas import ObraCreate, ObraUpdate, ObraResponse, ObraUsuarioCreate, ObraUsuarioResponse
 from app.services import ObraService
+from app.models import Obra, ObraUsuario, Usuario
 from app.services.exceptions import NotFoundError, DuplicateError
 
 router = APIRouter()
@@ -67,3 +69,86 @@ def delete_obra(
 ):
     service = ObraService(db)
     raise HTTPException(status_code=409, detail="Este registro deve ser encerrado ou inativado pelo fluxo operacional para preservar o histórico.")
+
+@router.get("/{obra_id}/usuarios", response_model=List[ObraUsuarioResponse])
+def list_obra_usuarios(
+    obra_id: int,
+    db: Session = Depends(get_db),
+    current_user = Depends(get_current_active_user),
+):
+    obra = db.query(Obra).filter(Obra.id == obra_id).first()
+    if not obra:
+        raise HTTPException(status_code=404, detail="Obra não encontrada.")
+    rows = (
+        db.query(ObraUsuario, Usuario)
+        .join(Usuario, Usuario.id == ObraUsuario.usuario_id)
+        .filter(ObraUsuario.obra_id == obra_id)
+        .order_by(Usuario.nome.asc())
+        .all()
+    )
+    return [
+        {
+            "id": membership.id,
+            "obra_id": membership.obra_id,
+            "usuario_id": membership.usuario_id,
+            "papel": membership.papel,
+            "usuario_nome": user.nome,
+            "usuario_email": user.email,
+        }
+        for membership, user in rows
+    ]
+
+
+@router.post("/{obra_id}/usuarios", response_model=ObraUsuarioResponse, status_code=status.HTTP_201_CREATED)
+def add_obra_usuario(
+    obra_id: int,
+    data: ObraUsuarioCreate,
+    db: Session = Depends(get_db),
+    current_user = Depends(require_gerente_or_above),
+):
+    obra = db.query(Obra).filter(Obra.id == obra_id).first()
+    if not obra:
+        raise HTTPException(status_code=404, detail="Obra não encontrada.")
+    usuario = db.query(Usuario).filter(Usuario.id == data.usuario_id, Usuario.ativo.is_(True)).first()
+    if not usuario:
+        raise HTTPException(status_code=404, detail="Usuário ativo não encontrado.")
+    exists = db.query(ObraUsuario).filter(
+        ObraUsuario.obra_id == obra_id,
+        ObraUsuario.usuario_id == data.usuario_id,
+    ).first()
+    if exists:
+        raise HTTPException(status_code=409, detail="Este usuário já está vinculado à obra.")
+    membership = ObraUsuario(obra_id=obra_id, usuario_id=data.usuario_id, papel=data.papel)
+    db.add(membership)
+    try:
+        db.commit()
+        db.refresh(membership)
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Não foi possível duplicar o vínculo do usuário.")
+    return {
+        "id": membership.id,
+        "obra_id": membership.obra_id,
+        "usuario_id": membership.usuario_id,
+        "papel": membership.papel,
+        "usuario_nome": usuario.nome,
+        "usuario_email": usuario.email,
+    }
+
+
+@router.delete("/{obra_id}/usuarios/{usuario_id}", status_code=status.HTTP_204_NO_CONTENT)
+def remove_obra_usuario(
+    obra_id: int,
+    usuario_id: int,
+    db: Session = Depends(get_db),
+    current_user = Depends(require_gerente_or_above),
+):
+    membership = db.query(ObraUsuario).filter(
+        ObraUsuario.obra_id == obra_id,
+        ObraUsuario.usuario_id == usuario_id,
+    ).first()
+    if not membership:
+        raise HTTPException(status_code=404, detail="Vínculo não encontrado.")
+    db.delete(membership)
+    db.commit()
+    return None
