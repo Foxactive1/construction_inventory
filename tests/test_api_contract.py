@@ -11,6 +11,9 @@ def test_core_api_routes_are_registered():
         "/api/v1/movimentacoes/",
         "/api/v1/solicitacoes/",
         "/api/v1/pedidos/",
+        "/api/v1/pedidos/{pedido_id}/status",
+        "/api/v1/pedidos/itens/{item_id}/receber",
+        "/api/v1/fornecedores/",
         "/api/v1/inventario/",
         "/api/v1/auditoria/",
     ]
