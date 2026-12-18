@@ -1,6 +1,7 @@
 # app/api/v1/endpoints/movimentacoes.py
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException, status
-from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_db, require_almoxarife_or_above
@@ -12,6 +13,7 @@ from app.services.exceptions import (
     ValidationError,
 )
 
+logger = logging.getLogger("movimentacoes")
 router = APIRouter()
 
 
@@ -25,19 +27,16 @@ def create_movimentacao(
     db: Session = Depends(get_db),
     current_user=Depends(require_almoxarife_or_above),
 ):
+    """Registra uma movimentação no razão de estoque."""
     service = EstoqueService(db)
     try:
-        # O serviço já espera mov_data com obra_id e material_id
         return service.movimentar(data, current_user.id)
-    except (NotFoundError, InsufficientStockError, ValidationError) as e:
-        raise HTTPException(status_code=400, detail=str(e))
-    except Exception as e:
-        # Loga no terminal do servidor
-        print(f"ERRO NO ENDPOINT: {type(e).__name__}: {e}")
-        import traceback
-        traceback.print_exc()
-        # Retorna detalhe do erro (apenas para depuração)
-        return JSONResponse(
+    except (NotFoundError, InsufficientStockError, ValidationError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception:
+        # Preserve technical details in server logs, never in the public response.
+        logger.exception("Falha ao registrar movimentação de estoque")
+        raise HTTPException(
             status_code=500,
-            content={"detail": f"Erro interno: {type(e).__name__}: {str(e)}"},
+            detail="Não foi possível registrar a movimentação. Tente novamente ou contate o suporte.",
         )

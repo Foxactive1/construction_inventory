@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  Activity, AlertTriangle, ArrowDownToLine, ArrowUpRight, Boxes,
-  Building2, ClipboardList, HardHat, LayoutDashboard, LogOut,
-  Package, RefreshCw, Search, ShieldCheck, Truck
+  Activity, AlertTriangle, ArrowDownToLine, ArrowUpRight, Boxes, Building2,
+  Check, ClipboardList, HardHat, LayoutDashboard, LogOut, Package, Plus,
+  RefreshCw, Search, ShieldCheck, Truck, X
 } from "lucide-react";
 
 const API = (import.meta.env.VITE_API_BASE_URL || "http://localhost:8000/api/v1").replace(/\/$/, "");
+const EMPTY = { obras: [], materiais: [], estoque: [], solicitacoes: [], pedidos: [], categorias: [], unidades: [] };
 
 async function request(path, token, options = {}) {
   const response = await fetch(`${API}${path}`, {
@@ -18,7 +19,8 @@ async function request(path, token, options = {}) {
   });
   if (!response.ok) {
     const payload = await response.json().catch(() => ({}));
-    throw new Error(payload.detail || `Falha na API (${response.status})`);
+    const detail = payload.detail;
+    throw new Error(Array.isArray(detail) ? detail.map(x => x.msg).join("; ") : detail || `Falha na API (${response.status})`);
   }
   if (response.status === 204) return null;
   return response.json();
@@ -27,57 +29,62 @@ async function request(path, token, options = {}) {
 function Login({ onLogin, busy, error }) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
-  return <main className="login-shell">
-    <section className="login-card">
-      <div className="brand-mark"><HardHat size={25}/></div>
-      <p className="eyebrow">INNOVAIDEIA · GESTÃO DE OBRAS</p>
-      <h1>Construction<span>Inventory</span></h1>
-      <p className="muted">Controle operacional de materiais, estoque e obras em um só lugar.</p>
-      <form onSubmit={e => { e.preventDefault(); onLogin(username, password); }}>
-        <label>E-mail ou usuário</label>
-        <input autoComplete="username" value={username} onChange={e => setUsername(e.target.value)} required placeholder="seu@email.com"/>
-        <label>Senha</label>
-        <input type="password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} required placeholder="Sua senha"/>
-        {error && <div className="alert"><AlertTriangle size={16}/>{error}</div>}
-        <button className="primary full" disabled={busy}>{busy ? "Autenticando..." : "Acessar painel"} <ArrowUpRight size={17}/></button>
-      </form>
-      <div className="login-foot"><ShieldCheck size={15}/> Acesso protegido por autenticação JWT</div>
-    </section>
-  </main>;
+  return <main className="login-shell"><section className="login-card">
+    <div className="brand-mark"><HardHat size={25}/></div>
+    <p className="eyebrow">INNOVAIDEIA · GESTÃO DE OBRAS</p>
+    <h1>Construction<span>Inventory</span></h1>
+    <p className="muted">Controle operacional de materiais, estoque e obras em um só lugar.</p>
+    <form onSubmit={e => { e.preventDefault(); onLogin(username, password); }}>
+      <label>E-mail ou usuário</label><input autoComplete="username" value={username} onChange={e => setUsername(e.target.value)} required placeholder="seu@email.com"/>
+      <label>Senha</label><input type="password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} required placeholder="Sua senha"/>
+      {error && <div className="alert"><AlertTriangle size={16}/>{error}</div>}
+      <button className="primary full" disabled={busy}>{busy ? "Autenticando..." : "Acessar painel"} <ArrowUpRight size={17}/></button>
+    </form>
+    <div className="login-foot"><ShieldCheck size={15}/> Acesso protegido por autenticação JWT</div>
+  </section></main>;
 }
 
 function Metric({ icon: Icon, label, value, detail, tone = "" }) {
-  return <article className="metric">
-    <div className={`metric-icon ${tone}`}><Icon size={19}/></div>
-    <div className="metric-copy"><span>{label}</span><strong>{value}</strong><small>{detail}</small></div>
-  </article>;
+  return <article className="metric"><div className={`metric-icon ${tone}`}><Icon size={19}/></div><div className="metric-copy"><span>{label}</span><strong>{value}</strong><small>{detail}</small></div></article>;
 }
+
+function Modal({ title, onClose, children }) {
+  return <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>
+    <section className="modal-card"><div className="modal-head"><div><span className="eyebrow">OPERAÇÃO</span><h3>{title}</h3></div><button className="icon-button" onClick={onClose} aria-label="Fechar"><X size={18}/></button></div>{children}</section>
+  </div>;
+}
+
+function Field({ label, children }) { return <label className="form-field"><span>{label}</span>{children}</label>; }
 
 export default function App() {
   const [token, setToken] = useState(() => sessionStorage.getItem("ci_token") || "");
   const [user, setUser] = useState(() => sessionStorage.getItem("ci_user") || "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [data, setData] = useState({ obras: [], materiais: [], estoque: [], solicitacoes: [], pedidos: [] });
+  const [notice, setNotice] = useState("");
+  const [data, setData] = useState(EMPTY);
   const [loading, setLoading] = useState(false);
   const [query, setQuery] = useState("");
   const [section, setSection] = useState("overview");
+  const [modal, setModal] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [form, setForm] = useState({});
 
   const loadData = useCallback(async currentToken => {
     setLoading(true); setError("");
     try {
-      const endpoints = ["obras/", "materiais/", "estoque/", "solicitacoes/", "pedidos/"];
+      const endpoints = ["obras/", "materiais/", "estoque/", "solicitacoes/", "pedidos/", "materiais/categorias", "materiais/unidades"];
       const values = await Promise.all(endpoints.map(path => request(`/${path}`, currentToken)));
-      setData({ obras: values[0], materiais: values[1], estoque: values[2], solicitacoes: values[3], pedidos: values[4] });
+      setData({ obras: values[0], materiais: values[1], estoque: values[2], solicitacoes: values[3], pedidos: values[4], categorias: values[5], unidades: values[6] });
     } catch (err) {
       setError(err.message);
-      if (/401|403|Credenciais|token/i.test(err.message)) logout();
+      if (/401|token expirado/i.test(err.message)) logout();
     } finally { setLoading(false); }
   }, []);
 
   function logout() {
     sessionStorage.removeItem("ci_token"); sessionStorage.removeItem("ci_user");
-    setToken(""); setUser(""); setData({ obras: [], materiais: [], estoque: [], solicitacoes: [], pedidos: [] });
+    setToken(""); setUser(""); setData(EMPTY);
   }
 
   async function login(username, password) {
@@ -87,11 +94,9 @@ export default function App() {
       const response = await fetch(`${API}/auth/login`, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body });
       const payload = await response.json();
       if (!response.ok) throw new Error(payload.detail || "Não foi possível autenticar.");
-      sessionStorage.setItem("ci_token", payload.access_token);
-      sessionStorage.setItem("ci_user", username);
+      sessionStorage.setItem("ci_token", payload.access_token); sessionStorage.setItem("ci_user", username);
       setToken(payload.access_token); setUser(username);
-    } catch (err) { setError(err.message); }
-    finally { setBusy(false); }
+    } catch (err) { setError(err.message); } finally { setBusy(false); }
   }
 
   useEffect(() => { if (token) loadData(token); }, [token, loadData]);
@@ -100,8 +105,23 @@ export default function App() {
     const material = data.materiais.find(m => m.id === item.material_id);
     return material && Number(item.quantidade) <= Number(material.estoque_minimo || 0);
   }), [data.estoque, data.materiais]);
-
   const rows = useMemo(() => data.materiais.filter(m => `${m.nome} ${m.codigo || ""}`.toLowerCase().includes(query.toLowerCase())), [data.materiais, query]);
+
+  function openModal(type, initial = {}) { setForm(initial); setError(""); setModal(type); }
+  function closeModal() { if (!saving) setModal(""); }
+  async function submit(path, payload, success) {
+    setSaving(true); setError(""); setNotice("");
+    try {
+      await request(path, token, { method: "POST", body: JSON.stringify(payload) });
+      setModal(""); setNotice(success); await loadData(token);
+    } catch (err) { setError(err.message); }
+    finally { setSaving(false); }
+  }
+  async function requestAction(id, action, label) {
+    setError(""); setNotice("");
+    try { await request(`/solicitacoes/${id}/${action}`, token, { method: "POST" }); setNotice(label); await loadData(token); }
+    catch (err) { setError(err.message); }
+  }
 
   if (!token) return <Login onLogin={login} busy={busy} error={error}/>;
 
@@ -121,7 +141,8 @@ export default function App() {
     </aside>
     <main className="main-area">
       <header className="topbar"><div><span className="eyebrow">PAINEL DE CONTROLE</span><h2>{nav.find(n => n.id === section)?.label || "Visão geral"}</h2></div><div className="top-actions"><span className="status-pill"><span className="online-dot"/> API conectada</span><button className="icon-button" onClick={() => loadData(token)} title="Atualizar dados"><RefreshCw size={17}/></button></div></header>
-      {error && <div className="alert page-alert"><AlertTriangle size={16}/>{error}</div>}
+      {error && !modal && <div className="alert page-alert"><AlertTriangle size={16}/>{error}</div>}
+      {notice && <div className="notice page-alert"><Check size={16}/>{notice}<button onClick={() => setNotice("")} aria-label="Fechar"><X size={14}/></button></div>}
       {section === "overview" && <>
         <div className="welcome-row"><div><h1>Visão operacional</h1><p className="muted">Acompanhe os principais indicadores da sua operação.</p></div><button className="secondary" onClick={() => loadData(token)} disabled={loading}><RefreshCw size={16}/> Atualizar</button></div>
         <section className="metrics-grid">
@@ -134,10 +155,34 @@ export default function App() {
           {lowStock.length ? <div className="table-wrap"><table><thead><tr><th>Material</th><th>Saldo atual</th><th>Mínimo</th><th>Status</th></tr></thead><tbody>{lowStock.slice(0, 8).map(item => {const m=data.materiais.find(x=>x.id===item.material_id);return <tr key={item.id}><td><b>{m?.nome || `Material #${item.material_id}`}</b><small>{m?.codigo || "—"}</small></td><td>{item.quantidade}</td><td>{m?.estoque_minimo ?? "—"}</td><td><span className="tag warning">Repor</span></td></tr>})}</tbody></table></div> : <div className="empty"><ShieldCheck size={24}/><b>Nenhum alerta de estoque</b><span>Os saldos estão acima dos mínimos cadastrados.</span></div>}
         </article><article className="panel summary-panel"><div className="panel-head"><div><h3>Fluxo operacional</h3><p>Resumo dos processos</p></div><Activity size={19}/></div><div className="summary-line"><span><ClipboardList size={17}/> Solicitações</span><b>{data.solicitacoes.length}</b></div><div className="summary-line"><span><Truck size={17}/> Pedidos de compra</span><b>{data.pedidos.length}</b></div><div className="summary-line"><span><Building2 size={17}/> Obras ativas</span><b>{data.obras.filter(o => String(o.status).toLowerCase().includes("ativa")).length}</b></div><div className="summary-note"><Activity size={16}/> Indicadores atualizados via API.</div></article></section>
       </>}
-      {section === "materials" && <section className="panel"><div className="panel-head"><div><h3>Catálogo de materiais</h3><p>Consulta dos materiais cadastrados</p></div><div className="search-box"><Search size={16}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Buscar material..."/></div></div><div className="table-wrap"><table><thead><tr><th>Código</th><th>Material</th><th>Estoque mínimo</th><th>Status</th></tr></thead><tbody>{rows.map(m=><tr key={m.id}><td>{m.codigo || "—"}</td><td><b>{m.nome}</b></td><td>{m.estoque_minimo ?? "—"}</td><td><span className={m.ativo === false ? "tag muted-tag" : "tag success"}>{m.ativo === false ? "Inativo" : "Ativo"}</span></td></tr>)}</tbody></table>{!rows.length && <div className="empty">Nenhum material encontrado.</div>}</div></section>}
-      {section === "stock" && <section className="panel"><div className="panel-head"><div><h3>Posição de estoque</h3><p>Saldo por obra e material</p></div></div><div className="table-wrap"><table><thead><tr><th>Obra</th><th>Material</th><th>Quantidade</th><th>Custo médio</th></tr></thead><tbody>{data.estoque.map(item=><tr key={item.id}><td>{data.obras.find(o=>o.id===item.obra_id)?.nome || `Obra #${item.obra_id}`}</td><td>{data.materiais.find(m=>m.id===item.material_id)?.nome || `Material #${item.material_id}`}</td><td><b>{item.quantidade}</b></td><td>{item.custo_medio == null ? "—" : Number(item.custo_medio).toLocaleString("pt-BR",{style:"currency",currency:"BRL"})}</td></tr>)}</tbody></table></div></section>}
-      {section === "requests" && <section className="panel"><div className="panel-head"><div><h3>Solicitações de materiais</h3><p>Acompanhamento das solicitações registradas</p></div></div><div className="table-wrap"><table><thead><tr><th>Solicitação</th><th>Obra</th><th>Status</th><th>Data</th></tr></thead><tbody>{data.solicitacoes.map(item=><tr key={item.id}><td>#{item.id}</td><td>{data.obras.find(o=>o.id===item.obra_id)?.nome || `Obra #${item.obra_id}`}</td><td><span className="tag">{item.status || "Registrada"}</span></td><td>{item.created_at ? new Date(item.created_at).toLocaleDateString("pt-BR") : "—"}</td></tr>)}</tbody></table></div></section>}
-      <footer>Construction Inventory <span>·</span> InNovaIdeia Assessoria em Tecnologia <span>·</span> v1.1</footer>
+      {section === "materials" && <section className="panel"><div className="panel-head"><div><h3>Catálogo de materiais</h3><p>Consulta e cadastro de materiais</p></div><div className="panel-actions"><div className="search-box"><Search size={16}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Buscar material..."/></div><button className="primary compact" onClick={() => openModal("material")}><Plus size={15}/> Novo material</button></div></div><div className="table-wrap"><table><thead><tr><th>Código</th><th>Material</th><th>Categoria</th><th>Estoque mínimo</th><th>Status</th></tr></thead><tbody>{rows.map(m=><tr key={m.id}><td>{m.codigo || "—"}</td><td><b>{m.nome}</b></td><td>{m.categoria?.nome || data.categorias.find(c=>c.id===m.categoria_id)?.nome || "—"}</td><td>{m.estoque_minimo ?? "—"}</td><td><span className={m.ativo === false ? "tag muted-tag" : "tag success"}>{m.ativo === false ? "Inativo" : "Ativo"}</span></td></tr>)}</tbody></table>{!rows.length && <div className="empty">Nenhum material encontrado.</div>}</div></section>}
+      {section === "stock" && <section className="panel"><div className="panel-head"><div><h3>Posição de estoque</h3><p>Saldo por obra e material — alterações via razão de movimentações</p></div><button className="primary compact" onClick={() => openModal("movement")}><Plus size={15}/> Registrar movimentação</button></div><div className="table-wrap"><table><thead><tr><th>Obra</th><th>Material</th><th>Quantidade</th><th>Custo médio</th><th>Condição</th></tr></thead><tbody>{data.estoque.map(item=>{const m=data.materiais.find(x=>x.id===item.material_id);const critical=m && Number(item.quantidade)<=Number(m.estoque_minimo||0);return <tr key={item.id}><td>{data.obras.find(o=>o.id===item.obra_id)?.nome || `Obra #${item.obra_id}`}</td><td>{m?.nome || `Material #${item.material_id}`}</td><td><b>{item.quantidade}</b></td><td>{item.custo_medio == null ? "—" : Number(item.custo_medio).toLocaleString("pt-BR",{style:"currency",currency:"BRL"})}</td><td><span className={critical?"tag warning":"tag success"}>{critical?"Estoque crítico":"Normal"}</span></td></tr>})}</tbody></table>{!data.estoque.length && <div className="empty">Nenhum saldo cadastrado. Registre uma entrada para iniciar o controle.</div>}</div></section>}
+      {section === "requests" && <section className="panel"><div className="panel-head"><div><h3>Solicitações de materiais</h3><p>Criação, aprovação e atendimento com controle de acesso na API</p></div><button className="primary compact" onClick={() => openModal("request")}><Plus size={15}/> Nova solicitação</button></div><div className="table-wrap"><table><thead><tr><th>Solicitação</th><th>Material</th><th>Obra</th><th>Qtd.</th><th>Status</th><th>Data</th><th>Ações</th></tr></thead><tbody>{data.solicitacoes.map(item=><tr key={item.id}><td>#{item.id}</td><td>{data.materiais.find(m=>m.id===item.material_id)?.nome || `Material #${item.material_id}`}</td><td>{data.obras.find(o=>o.id===item.obra_id)?.nome || `Obra #${item.obra_id}`}</td><td>{item.quantidade}</td><td><span className="tag">{item.status || "Registrada"}</span></td><td>{item.created_at ? new Date(item.created_at).toLocaleDateString("pt-BR") : "—"}</td><td><div className="table-actions">{item.status==="pendente" && <><button className="action-button approve" title="Aprovar" onClick={()=>requestAction(item.id,"aprovar","Solicitação aprovada.")}><Check size={14}/></button><button className="action-button reject" title="Recusar" onClick={()=>requestAction(item.id,"recusar","Solicitação recusada.")}><X size={14}/></button></>}{item.status==="aprovada" && <button className="action-button approve" title="Atender" onClick={()=>requestAction(item.id,"atender","Solicitação atendida e saída de estoque registrada.")}><ArrowDownToLine size={14}/></button>}</div></td></tr>)}</tbody></table>{!data.solicitacoes.length && <div className="empty">Nenhuma solicitação registrada.</div>}</div></section>}
+      <footer>Construction Inventory <span>·</span> InNovaIdeia Assessoria em Tecnologia <span>·</span> v1.2</footer>
     </main>
+
+    {modal === "material" && <Modal title="Cadastrar material" onClose={closeModal}><form className="operation-form" onSubmit={e=>{e.preventDefault();submit("/materiais/",{codigo:form.codigo,nome:form.nome,descricao:form.descricao||null,categoria_id:Number(form.categoria_id),unidade_id:Number(form.unidade_id),estoque_minimo:Number(form.estoque_minimo||0),estoque_maximo:Number(form.estoque_maximo||0),custo_medio:0,ativo:true},"Material cadastrado com sucesso.");}}>
+      <div className="form-grid"><Field label="Código"><input required maxLength="30" value={form.codigo||""} onChange={e=>setForm({...form,codigo:e.target.value})}/></Field><Field label="Nome do material"><input required maxLength="100" value={form.nome||""} onChange={e=>setForm({...form,nome:e.target.value})}/></Field>
+      <Field label="Categoria"><select required value={form.categoria_id||""} onChange={e=>setForm({...form,categoria_id:e.target.value})}><option value="">Selecione</option>{data.categorias.map(c=><option key={c.id} value={c.id}>{c.nome}</option>)}</select></Field><Field label="Unidade de medida"><select required value={form.unidade_id||""} onChange={e=>setForm({...form,unidade_id:e.target.value})}><option value="">Selecione</option>{data.unidades.map(u=><option key={u.id} value={u.id}>{u.sigla} · {u.descricao}</option>)}</select></Field>
+      <Field label="Estoque mínimo"><input type="number" min="0" step="0.01" value={form.estoque_minimo||"0"} onChange={e=>setForm({...form,estoque_minimo:e.target.value})}/></Field><Field label="Estoque máximo"><input type="number" min="0" step="0.01" value={form.estoque_maximo||"0"} onChange={e=>setForm({...form,estoque_maximo:e.target.value})}/></Field></div>
+      <Field label="Descrição"><textarea rows="3" value={form.descricao||""} onChange={e=>setForm({...form,descricao:e.target.value})}/></Field>
+      {!data.categorias.length || !data.unidades.length ? <p className="form-hint">Cadastre categorias e unidades de medida pela API antes de criar materiais.</p>:null}
+      {error && <div className="alert"><AlertTriangle size={15}/>{error}</div>}<div className="modal-actions"><button type="button" className="secondary" onClick={closeModal}>Cancelar</button><button className="primary" disabled={saving||!data.categorias.length||!data.unidades.length}>{saving?"Salvando...":"Salvar material"}</button></div>
+    </form></Modal>}
+
+    {modal === "movement" && <Modal title="Registrar movimentação" onClose={closeModal}><form className="operation-form" onSubmit={e=>{e.preventDefault();submit("/movimentacoes/",{obra_id:Number(form.obra_id),material_id:Number(form.material_id),tipo:form.tipo,quantidade:Number(form.quantidade),valor_unitario:form.valor_unitario===""?null:Number(form.valor_unitario),documento:form.documento||null,observacao:form.observacao||null},"Movimentação registrada; saldo atualizado pelo razão de estoque.");}}>
+      <div className="form-grid"><Field label="Obra"><select required value={form.obra_id||""} onChange={e=>setForm({...form,obra_id:e.target.value})}><option value="">Selecione</option>{data.obras.map(o=><option key={o.id} value={o.id}>{o.codigo} · {o.nome}</option>)}</select></Field><Field label="Material"><select required value={form.material_id||""} onChange={e=>setForm({...form,material_id:e.target.value})}><option value="">Selecione</option>{data.materiais.filter(m=>m.ativo!==false).map(m=><option key={m.id} value={m.id}>{m.codigo} · {m.nome}</option>)}</select></Field>
+      <Field label="Tipo de movimentação"><select required value={form.tipo||"entrada"} onChange={e=>setForm({...form,tipo:e.target.value})}><option value="entrada">Entrada</option><option value="saida">Saída</option></select></Field><Field label="Quantidade"><input required type="number" min="0.01" step="0.01" value={form.quantidade||""} onChange={e=>setForm({...form,quantidade:e.target.value})}/></Field>
+      <Field label="Valor unitário (R$)"><input type="number" min="0" step="0.01" value={form.valor_unitario??""} onChange={e=>setForm({...form,valor_unitario:e.target.value})}/></Field><Field label="Documento / NF"><input maxLength="100" value={form.documento||""} onChange={e=>setForm({...form,documento:e.target.value})}/></Field></div>
+      <Field label="Observação"><textarea rows="3" value={form.observacao||""} onChange={e=>setForm({...form,observacao:e.target.value})}/></Field>
+      <p className="form-hint">O saldo não é editado diretamente. A API valida disponibilidade e registra a movimentação para manter a trilha de auditoria.</p>
+      {error && <div className="alert"><AlertTriangle size={15}/>{error}</div>}<div className="modal-actions"><button type="button" className="secondary" onClick={closeModal}>Cancelar</button><button className="primary" disabled={saving}>{saving?"Registrando...":"Registrar movimentação"}</button></div>
+    </form></Modal>}
+
+    {modal === "request" && <Modal title="Nova solicitação de material" onClose={closeModal}><form className="operation-form" onSubmit={e=>{e.preventDefault();submit("/solicitacoes/",{obra_id:Number(form.obra_id),material_id:Number(form.material_id),quantidade:Number(form.quantidade),justificativa:form.justificativa||null},"Solicitação enviada para análise.");}}>
+      <div className="form-grid"><Field label="Obra"><select required value={form.obra_id||""} onChange={e=>setForm({...form,obra_id:e.target.value})}><option value="">Selecione</option>{data.obras.map(o=><option key={o.id} value={o.id}>{o.codigo} · {o.nome}</option>)}</select></Field><Field label="Material"><select required value={form.material_id||""} onChange={e=>setForm({...form,material_id:e.target.value})}><option value="">Selecione</option>{data.materiais.filter(m=>m.ativo!==false).map(m=><option key={m.id} value={m.id}>{m.codigo} · {m.nome}</option>)}</select></Field></div>
+      <Field label="Quantidade solicitada"><input required type="number" min="0.01" step="0.01" value={form.quantidade||""} onChange={e=>setForm({...form,quantidade:e.target.value})}/></Field><Field label="Justificativa"><textarea rows="3" value={form.justificativa||""} onChange={e=>setForm({...form,justificativa:e.target.value})}/></Field>
+      {error && <div className="alert"><AlertTriangle size={15}/>{error}</div>}<div className="modal-actions"><button type="button" className="secondary" onClick={closeModal}>Cancelar</button><button className="primary" disabled={saving}>{saving?"Enviando...":"Enviar solicitação"}</button></div>
+    </form></Modal>}
   </div>;
 }
