@@ -148,7 +148,7 @@ class SolicitacaoService(BaseService[SolicitacaoMaterial, SolicitacaoMaterialCre
             quantidade=sol.quantidade,
             observacao=f"Atendimento da solicitação {solicitacao_id}",
         )
-        estoque_service.movimentar(movement, atendente_id or sol.usuario_id)
+        estoque_service.movimentar(movement, atendente_id or sol.usuario_id, commit=False)
         sol.status = StatusSolicitacao.ATENDIDA
         self.db.commit()
         self.db.refresh(sol)
