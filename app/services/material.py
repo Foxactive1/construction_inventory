@@ -167,7 +167,7 @@ class FornecedorService(BaseService[Fornecedor, FornecedorCreate, FornecedorUpda
 
     def create(self, data: FornecedorCreate) -> Fornecedor:
         """CORREÇÃO: Valida CNPJ antes de criar."""
-        cnpj = re.sub(r"\D", "", data.cnpj or "")
+        cnpj = re.sub(r"[^0-9A-Za-z]", "", data.cnpj or "").upper()
         if not self._validar_cnpj(cnpj):
             raise ValidationError("CNPJ inválido.")
         data = data.model_copy(update={"cnpj": cnpj})
@@ -182,7 +182,7 @@ class FornecedorService(BaseService[Fornecedor, FornecedorCreate, FornecedorUpda
         """CORREÇÃO: Valida CNPJ se estiver sendo alterado."""
         update_data = data.model_dump(exclude_unset=True)
         if "cnpj" in update_data and update_data["cnpj"]:
-            cnpj = re.sub(r"\D", "", update_data["cnpj"])
+            cnpj = re.sub(r"[^0-9A-Za-z]", "", update_data["cnpj"]).upper()
             if not self._validar_cnpj(cnpj):
                 raise ValidationError("CNPJ inválido.")
             existente = (
