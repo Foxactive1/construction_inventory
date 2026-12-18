@@ -10,6 +10,7 @@ from app.api.v1.endpoints import (
     movimentacoes,
     solicitacoes,
     pedidos,
+    fornecedores,
     inventario,
     auditoria,
     auth,  # <-- NOVO
@@ -29,5 +30,6 @@ router.include_router(estoque.router, prefix="/estoque", tags=["Estoque"])
 router.include_router(movimentacoes.router, prefix="/movimentacoes", tags=["Movimentações"])
 router.include_router(solicitacoes.router, prefix="/solicitacoes", tags=["Solicitações"])
 router.include_router(pedidos.router, prefix="/pedidos", tags=["Pedidos"])
+router.include_router(fornecedores.router, prefix="/fornecedores", tags=["Fornecedores"])
 router.include_router(inventario.router, prefix="/inventario", tags=["Inventário"])
 router.include_router(auditoria.router, prefix="/auditoria", tags=["Auditoria"])
