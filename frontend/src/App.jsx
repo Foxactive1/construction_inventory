@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Activity, AlertTriangle, ArrowDownToLine, ArrowUpRight, Boxes, Building2,
   Check, ClipboardList, HardHat, LayoutDashboard, LogOut, Package, Pencil, Plus,
-  RefreshCw, Search, ShieldCheck, Truck, X
+  RefreshCw, Search, ShieldCheck, Truck, Users, X
 } from "lucide-react";
 
 const API = (import.meta.env.VITE_API_BASE_URL || "http://localhost:8000/api/v1").replace(/\/$/, "");
@@ -69,6 +69,9 @@ export default function App() {
   const [modal, setModal] = useState("");
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState({});
+  const [team, setTeam] = useState([]);
+  const [teamWork, setTeamWork] = useState(null);
+  const [teamLoading, setTeamLoading] = useState(false);
 
   const loadData = useCallback(async currentToken => {
     setLoading(true); setError("");
@@ -118,6 +121,27 @@ export default function App() {
       setModal(""); setNotice(success); await loadData(token);
     } catch (err) { setError(err.message); }
     finally { setSaving(false); }
+  }
+  async function openTeam(obra) {
+    setTeamWork(obra); setTeam([]); setForm({ usuario_id: "", papel: "" }); setError(""); setModal("team"); setTeamLoading(true);
+    try { setTeam(await request(`/obras/${obra.id}/usuarios`, token)); }
+    catch (err) { setError(err.message); }
+    finally { setTeamLoading(false); }
+  }
+  async function addTeamMember(e) {
+    e.preventDefault(); setSaving(true); setError("");
+    try {
+      await request(`/obras/${teamWork.id}/usuarios`, token, { method: "POST", body: JSON.stringify({ usuario_id: Number(form.usuario_id), papel: form.papel || null }) });
+      setTeam(await request(`/obras/${teamWork.id}/usuarios`, token)); setForm({ usuario_id: "", papel: "" }); setNotice("Colaborador vinculado à obra.");
+    } catch (err) { setError(err.message); }
+    finally { setSaving(false); }
+  }
+  async function removeTeamMember(usuarioId) {
+    setError("");
+    try {
+      await request(`/obras/${teamWork.id}/usuarios/${usuarioId}`, token, { method: "DELETE" });
+      setTeam(await request(`/obras/${teamWork.id}/usuarios`, token)); setNotice("Vínculo removido.");
+    } catch (err) { setError(err.message); }
   }
   async function requestAction(id, action, label) {
     setError(""); setNotice("");
@@ -175,7 +199,7 @@ export default function App() {
           <tbody>{workRows.map(o=><tr key={o.id}><td><b>{o.codigo}</b></td><td><b>{o.nome}</b><small>{o.descricao || "Sem descrição"}</small></td><td>{o.endereco || "—"}</td>
             <td>{data.usuarios.find(u=>u.id===o.responsavel_id)?.nome || data.usuarios.find(u=>u.id===o.responsavel_id)?.email || (o.responsavel_id ? "Usuário #" + o.responsavel_id : "Não definido")}</td>
             <td><span className={o.status==="ativa"?"tag success":o.status==="paralisada"?"tag warning":"tag muted-tag"}>{o.status==="ativa"?"Ativa":o.status==="paralisada"?"Paralisada":"Concluída"}</span></td>
-            <td><div className="table-actions"><button className="action-button" title="Editar obra" onClick={()=>openModal("work",o)}><Pencil size={14}/></button></div></td>
+            <td><div className="table-actions"><button className="action-button" title="Equipe da obra" onClick={()=>openTeam(o)}><Users size={14}/></button><button className="action-button" title="Editar obra" onClick={()=>openModal("work",o)}><Pencil size={14}/></button></div></td>
           </tr>)}</tbody></table>{!workRows.length && <div className="empty">Nenhuma obra encontrada. Cadastre a primeira obra para iniciar o acompanhamento.</div>}</div>
       </section>}
       {section === "materials" && <section className="panel"><div className="panel-head"><div><h3>Catálogo de materiais</h3><p>Consulta e cadastro de materiais</p></div><div className="panel-actions"><div className="search-box"><Search size={16}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Buscar material..."/></div><button className="primary compact" onClick={() => openModal("material")}><Plus size={15}/> Novo material</button></div></div><div className="table-wrap"><table><thead><tr><th>Código</th><th>Material</th><th>Categoria</th><th>Estoque mínimo</th><th>Status</th></tr></thead><tbody>{rows.map(m=><tr key={m.id}><td>{m.codigo || "—"}</td><td><b>{m.nome}</b></td><td>{m.categoria?.nome || data.categorias.find(c=>c.id===m.categoria_id)?.nome || "—"}</td><td>{m.estoque_minimo ?? "—"}</td><td><span className={m.ativo === false ? "tag muted-tag" : "tag success"}>{m.ativo === false ? "Inativo" : "Ativo"}</span></td></tr>)}</tbody></table>{!rows.length && <div className="empty">Nenhum material encontrado.</div>}</div></section>}
@@ -203,6 +227,14 @@ export default function App() {
       <Field label="Quantidade recebida nesta entrega"><input required type="number" min="0.01" max={form.pendente} step="0.01" value={form.quantidade||""} onChange={e=>setForm({...form,quantidade:e.target.value})}/></Field>
       {error && <div className="alert"><AlertTriangle size={15}/>{error}</div>}<div className="modal-actions"><button type="button" className="secondary" onClick={closeModal}>Cancelar</button><button className="primary" disabled={saving||!form.quantidade||Number(form.quantidade)>form.pendente}>{saving?"Registrando...":"Confirmar recebimento"}</button></div>
     </form></Modal>}
+    {modal === "team" && <Modal title={"Equipe · " + (teamWork?.nome || "Obra")} onClose={closeModal}>
+      <div className="team-list">{teamLoading ? <div className="empty">Carregando equipe...</div> : team.length ? team.map(member=><div className="team-member" key={member.id}><div><b>{member.usuario_nome}</b><small>{member.usuario_email} · {member.papel || "Colaborador"}</small></div><button type="button" className="action-button reject" title="Remover vínculo" onClick={()=>removeTeamMember(member.usuario_id)}><X size={14}/></button></div>) : <div className="empty">Nenhum colaborador vinculado a esta obra.</div>}</div>
+      <form className="operation-form team-form" onSubmit={addTeamMember}>
+        <div className="form-grid"><Field label="ID do usuário"><input required type="number" min="1" value={form.usuario_id||""} onChange={e=>setForm({...form,usuario_id:e.target.value})} placeholder="ID cadastrado"/></Field><Field label="Papel na obra"><input maxLength="50" value={form.papel||""} onChange={e=>setForm({...form,papel:e.target.value})} placeholder="Ex.: Engenheiro, almoxarife"/></Field></div>
+        {error && <div className="alert"><AlertTriangle size={15}/>{error}</div>}
+        <div className="modal-actions"><button type="button" className="secondary" onClick={closeModal}>Fechar</button><button className="primary" disabled={saving||teamLoading}>{saving?"Vinculando...":"Adicionar colaborador"}</button></div>
+      </form>
+    </Modal>}
     {modal === "work" && <Modal title={form.id ? "Editar obra" : "Cadastrar obra"} onClose={closeModal}><form className="operation-form" onSubmit={e=>{e.preventDefault();const payload={codigo:form.codigo.trim(),nome:form.nome.trim(),descricao:form.descricao||null,endereco:form.endereco||null,responsavel_id:form.responsavel_id?Number(form.responsavel_id):null,status:form.status||"ativa"};submit(form.id?"/obras/"+form.id:"/obras/",payload,form.id?"Obra atualizada com sucesso.":"Obra cadastrada com sucesso.",form.id?"PUT":"POST");}}>
       <div className="form-grid"><Field label="Código"><input required maxLength="30" value={form.codigo||""} onChange={e=>setForm({...form,codigo:e.target.value})} placeholder="OBR-001"/></Field>
       <Field label="Nome da obra"><input required maxLength="100" value={form.nome||""} onChange={e=>setForm({...form,nome:e.target.value})} placeholder="Ex.: Residencial Horizonte"/></Field>

@@ -9,3 +9,5 @@
 .purchase-item{display:flex;flex-direction:column;gap:3px;padding:4px 0;border-bottom:1px solid #1d2a35}.purchase-item:last-child{border-bottom:0}.purchase-item small{color:#7f98a8;font-size:9px}.purchase-item span{font-size:10px;color:#d0dce4}
 
 .metrics-grid-secondary{margin-top:12px}
+
+.team-list{display:grid;gap:8px;max-height:280px;overflow:auto;margin-bottom:16px}.team-member{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 12px;background:#14212a;border:1px solid var(--line);border-radius:9px}.team-member>div{display:grid;gap:4px;min-width:0}.team-member b{font-size:12px;color:#e8eef5}.team-member small{font-size:10px;color:#8da1ae;overflow-wrap:anywhere}.team-form{border-top:1px solid var(--line);padding-top:14px}
