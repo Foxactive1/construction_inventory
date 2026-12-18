@@ -75,7 +75,8 @@ export default function App() {
     try {
       const endpoints = ["obras/", "materiais/", "estoque/", "solicitacoes/", "pedidos/", "materiais/categorias", "materiais/unidades", "fornecedores/"];
       const values = await Promise.all(endpoints.map(path => request(`/${path}`, currentToken)));
-      const usuarios = await request("/usuarios/", currentToken).catch(() => []);\n      setData({ obras: values[0], usuarios, materiais: values[1], estoque: values[2], solicitacoes: values[3], pedidos: values[4], categorias: values[5], unidades: values[6], fornecedores: values[7] });
+      const usuarios = await request("/usuarios/", currentToken).catch(() => []);
+      setData({ obras: values[0], usuarios, materiais: values[1], estoque: values[2], solicitacoes: values[3], pedidos: values[4], categorias: values[5], unidades: values[6], fornecedores: values[7] });
     } catch (err) {
       setError(err.message);
       if (/401|token expirado/i.test(err.message)) logout();
@@ -105,7 +106,8 @@ export default function App() {
     const material = data.materiais.find(m => m.id === item.material_id);
     return material && Number(item.quantidade) <= Number(material.estoque_minimo || 0);
   }), [data.estoque, data.materiais]);
-  const rows = useMemo(() => data.materiais.filter(m => `${m.nome} ${m.codigo || ""}`.toLowerCase().includes(query.toLowerCase())), [data.materiais, query]);\n  const workRows = useMemo(() => data.obras.filter(o => `${o.nome} ${o.codigo} ${o.endereco || ""}`.toLowerCase().includes(query.toLowerCase())), [data.obras, query]);
+  const rows = useMemo(() => data.materiais.filter(m => `${m.nome} ${m.codigo || ""}`.toLowerCase().includes(query.toLowerCase())), [data.materiais, query]);
+  const workRows = useMemo(() => data.obras.filter(o => `${o.nome} ${o.codigo} ${o.endereco || ""}`.toLowerCase().includes(query.toLowerCase())), [data.obras, query]);
 
   function openModal(type, initial = {}) { setForm(initial); setError(""); setModal(type); }
   function closeModal() { if (!saving) setModal(""); }
@@ -127,7 +129,8 @@ export default function App() {
 
   const nav = [
     { id: "overview", label: "Visão geral", icon: LayoutDashboard },
-    { id: "works", label: "Obras", icon: Building2 },\n    { id: "materials", label: "Materiais", icon: Package },
+    { id: "works", label: "Obras", icon: Building2 },
+    { id: "materials", label: "Materiais", icon: Package },
     { id: "stock", label: "Estoque", icon: Boxes },
     { id: "requests", label: "Solicitações", icon: ClipboardList },
     { id: "purchases", label: "Compras", icon: Truck },
@@ -152,6 +155,12 @@ export default function App() {
           <Metric icon={Package} label="Materiais" value={data.materiais.length} detail="Itens catalogados" tone="violet"/>
           <Metric icon={Boxes} label="Registros de estoque" value={data.estoque.length} detail="Saldos por obra e material" tone="green"/>
           <Metric icon={AlertTriangle} label="Estoque crítico" value={lowStock.length} detail="Itens no mínimo ou abaixo" tone="orange"/>
+        </section>
+        <section className="metrics-grid metrics-grid-secondary">
+          <Metric icon={Building2} label="Obras ativas" value={data.obras.filter(o => o.status === "ativa").length} detail="Frentes em execução" tone="cyan"/>
+          <Metric icon={Activity} label="Obras paralisadas" value={data.obras.filter(o => o.status === "paralisada").length} detail="Exigem acompanhamento" tone="orange"/>
+          <Metric icon={Check} label="Obras concluídas" value={data.obras.filter(o => o.status === "concluida").length} detail="Histórico preservado" tone="green"/>
+          <Metric icon={ClipboardList} label="Solicitações pendentes" value={data.solicitacoes.filter(x => x.status === "pendente").length} detail="Aguardando análise" tone="violet"/>
         </section>
         <section className="content-grid"><article className="panel"><div className="panel-head"><div><h3>Materiais em atenção</h3><p>Itens que atingiram o estoque mínimo</p></div><span className="count">{lowStock.length}</span></div>
           {lowStock.length ? <div className="table-wrap"><table><thead><tr><th>Material</th><th>Saldo atual</th><th>Mínimo</th><th>Status</th></tr></thead><tbody>{lowStock.slice(0, 8).map(item => {const m=data.materiais.find(x=>x.id===item.material_id);return <tr key={item.id}><td><b>{m?.nome || `Material #${item.material_id}`}</b><small>{m?.codigo || "—"}</small></td><td>{item.quantidade}</td><td>{m?.estoque_minimo ?? "—"}</td><td><span className="tag warning">Repor</span></td></tr>})}</tbody></table></div> : <div className="empty"><ShieldCheck size={24}/><b>Nenhum alerta de estoque</b><span>Os saldos estão acima dos mínimos cadastrados.</span></div>}
