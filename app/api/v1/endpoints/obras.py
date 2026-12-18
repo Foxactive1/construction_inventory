@@ -66,7 +66,4 @@ def delete_obra(
     current_user = Depends(require_gerente_or_above),
 ):
     service = ObraService(db)
-    try:
-        service.delete(obra_id)
-    except NotFoundError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+    raise HTTPException(status_code=409, detail="Este registro deve ser encerrado ou inativado pelo fluxo operacional para preservar o histórico.")
