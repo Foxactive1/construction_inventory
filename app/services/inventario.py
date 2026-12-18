@@ -119,7 +119,7 @@ class ContagemInventarioService(BaseService[ContagemInventario, ContagemInventar
                     observacao=f"Ajuste automático da contagem {contagem_id}",
                 )
                 try:
-                    estoque_service.movimentar(mov_data, aprovador_id or contagem.usuario_id)
+                    estoque_service.movimentar(mov_data, aprovador_id or contagem.usuario_id, commit=False)
                 except Exception as e:
                     logger.error(f"Erro ao gerar ajuste para item {item.id}: {e}")
                     raise ValidationError(f"Erro ao aplicar ajuste de estoque: {e}")
