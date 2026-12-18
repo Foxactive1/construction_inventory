@@ -1,91 +1,114 @@
-# Construction Inventory API
+# Construction Inventory
 
-API REST de gestão de estoque para construção civil, desenvolvida pela
-**InNovaIdeia Assessoria em Tecnologia**. Controla obras, materiais, estoque
-por obra, movimentações, solicitações com aprovação, pedidos de compra,
-contagem de inventário, usuários/perfis e auditoria.
+Plataforma de gestão de materiais e estoque por obra, desenvolvida pela **InNovaIdeia Assessoria em Tecnologia**.
 
-## Destaques
+O repositório contém uma API REST em FastAPI e um painel administrativo web em React/Vite, com identidade visual dark.
 
-- Estoque por obra × material, com **custo médio ponderado** nas entradas
-- Bloqueio de saída com saldo insuficiente e movimentação transacional
-- Solicitações de material com fluxo de aprovação e atendimento
-- Autenticação JWT com perfis de acesso e usuário recarregado do banco a
-  cada requisição (desativar um usuário corta o acesso imediatamente)
-- Arquitetura em camadas: endpoints → services → models → schemas
-- Auditoria de operações e seed para ambiente de demonstração
+## Funcionalidades
+
+- Cadastro e gestão de obras, materiais, fornecedores e unidades.
+- Estoque individualizado por obra e material.
+- Movimentações de entrada, saída e transferências.
+- Custo médio ponderado nas entradas.
+- Solicitações de materiais com aprovação e atendimento.
+- Pedidos de compra e recebimento.
+- Contagens de inventário com ajustes rastreáveis.
+- Auditoria e autorização por perfil (RBAC).
+- Dashboard com indicadores operacionais e alertas de estoque mínimo.
 
 ## Stack
 
-- Python · FastAPI · SQLAlchemy 2 · Pydantic 2
-- JWT (python-jose) · passlib/bcrypt
-- SQLite por padrão; PostgreSQL via `DATABASE_URL`
-- Alembic para migrações
+**Backend:** Python, FastAPI, SQLAlchemy 2, Pydantic 2, JWT, Alembic, SQLite (desenvolvimento) e PostgreSQL (produção).
 
-## Como rodar localmente
+**Frontend:** React 18, Vite, Lucide React e CSS responsivo dark.
+
+## Backend — execução local
 
 ```bash
 python -m venv .venv
-# Windows (PowerShell): .venv\Scripts\Activate.ps1
-# Linux/macOS:          source .venv/bin/activate
+# Windows: .venv\\Scripts\\activate
+# Linux/macOS: source .venv/bin/activate
 pip install -r requirements.txt
+cp .env.example .env
 ```
 
-Crie um arquivo `.env` local (nunca versionado) com, no mínimo:
-
-```env
-SECRET_KEY=<gere uma chave longa e aleatória, exclusiva deste ambiente>
-DATABASE_URL=sqlite:///./construction_inventory.db
-```
-
-Suba a API:
+Gere uma chave forte para `SECRET_KEY` e configure `DATABASE_URL`. Inicie:
 
 ```bash
 uvicorn app.main:app --reload
 ```
 
-Documentação interativa em `http://127.0.0.1:8000/docs`.
+Documentação OpenAPI: `http://localhost:8000/docs`.
 
-Para popular um ambiente de demonstração local, rode o seed e troque a
-senha do usuário administrador criado por ele antes de qualquer uso real:
+### Banco de dados e migrações
+
+Em desenvolvimento, a inicialização mantém a criação de tabelas existente. Em produção, o schema é gerenciado por Alembic:
+
+```bash
+alembic upgrade head
+```
+
+A migração baseline usa criação idempotente de tabelas ausentes e não remove tabelas ou registros existentes. Ela não altera colunas preexistentes; alterações futuras devem ser entregues em migrações incrementais revisadas.
+
+### Seed de demonstração
+
+O seed não contém senha padrão. Para criar o administrador inicial, defina `SEED_ADMIN_EMAIL` e `SEED_ADMIN_PASSWORD` com credenciais exclusivas e fortes, e então execute:
 
 ```bash
 python seed.py
 ```
 
-> Nunca versione `.env`, banco de dados local, tokens ou arquivos de login.
-> Credenciais de demonstração servem apenas para ambiente local descartável.
+Não execute seed em produção sem revisar previamente os dados e o ambiente.
 
-## Estrutura
+## Frontend — execução local
 
-```text
-app/
-  api/v1/endpoints/   # rotas REST por recurso
-  services/           # regras de negócio (estoque, solicitações, ...)
-  models/             # entidades SQLAlchemy
-  schemas/            # contratos Pydantic de entrada/saída
-  core/               # configuração e banco de dados
-seed.py               # dados de demonstração
-requirements.txt
+```bash
+cd frontend
+cp .env.example .env
+npm install
+npm run dev
 ```
 
-## Recursos da API
+Configure `VITE_API_BASE_URL` para a URL da API, incluindo `/api/v1`. O painel autentica no endpoint OAuth2 de login e consome as rotas de obras, materiais, estoque, solicitações e pedidos.
 
-- Autenticação e perfis de usuário
-- Obras e materiais (categorias, unidades e fornecedores)
-- Estoque e movimentações por obra
-- Solicitações de material com aprovação
-- Pedidos de compra
-- Contagem de inventário
-- Auditoria
+O frontend desta entrega oferece consulta e indicadores. Operações de escrita continuam disponíveis pela API, sob as políticas RBAC; formulários operacionais de escrita serão adicionados após validação dos fluxos e contratos.
 
-## Roadmap
+## Segurança e perfis
 
-- Testes automatizados (auth, saldo insuficiente, custo médio, aprovação)
-- Autorização consistente por perfil em todos os recursos
-- Deploy com PostgreSQL e `SECRET_KEY` forte por ambiente
+- `usuario`: consulta e gestão das próprias solicitações.
+- `operador` / `almoxarife`: operações de materiais, movimentações e atendimento.
+- `gestor` / `gerente`: aprovação e gestão de processos de obra.
+- `admin` / `administrador`: administração de usuários, perfis e configurações críticas.
 
-## Autor
+Perfis desconhecidos ou ausentes são negados por padrão. Em produção, configure `SECRET_KEY` com pelo menos 32 caracteres e `CORS_ORIGINS` com os domínios exatos do frontend.
 
-Dione Castro Alves — InNovaIdeia Assessoria em Tecnologia (desde 2009).
-Backend Python, APIs e IA aplicada a negócios.
+**Importante:** credenciais, tokens e chaves que já tenham sido versionados devem ser revogados/rotacionados. Remover um arquivo da branch atual não apaga seu histórico Git.
+
+## Qualidade
+
+```bash
+pytest -q
+cd frontend && npm install && npm run build
+```
+
+O GitHub Actions executa os testes backend em Python 3.11/3.12 e a compilação do frontend.
+
+## Endpoints principais
+
+Prefixo: `/api/v1`
+
+- `/auth/login`
+- `/obras/`
+- `/materiais/`
+- `/estoque/`
+- `/movimentacoes/`
+- `/solicitacoes/`
+- `/pedidos/`
+- `/inventario/`
+- `/auditoria/`
+
+Health check: `/health`. Readiness com verificação do banco: `/ready`.
+
+## Autoria
+
+Dione Castro Alves — InNovaIdeia Assessoria em Tecnologia.
