@@ -165,10 +165,12 @@ class FornecedorService(BaseService[Fornecedor, FornecedorCreate, FornecedorUpda
 
     def create(self, data: FornecedorCreate) -> Fornecedor:
         """CORREÇÃO: Valida CNPJ antes de criar."""
-        if data.cnpj and not self._validar_cnpj(data.cnpj):
-            raise ValidationError(f"CNPJ {data.cnpj} é inválido.")
-        
-        existente = self.db.query(Fornecedor).filter(Fornecedor.cnpj == data.cnpj).first()
+        cnpj = re.sub(r"\D", "", data.cnpj or "")
+        if not self._validar_cnpj(cnpj):
+            raise ValidationError("CNPJ inválido.")
+        data = data.model_copy(update={"cnpj": cnpj})
+
+        existente = self.db.query(Fornecedor).filter(Fornecedor.cnpj == cnpj).first()
         if existente:
             raise DuplicateError(f"Fornecedor com CNPJ {data.cnpj} já existe.")
         
@@ -178,15 +180,17 @@ class FornecedorService(BaseService[Fornecedor, FornecedorCreate, FornecedorUpda
         """CORREÇÃO: Valida CNPJ se estiver sendo alterado."""
         update_data = data.model_dump(exclude_unset=True)
         if "cnpj" in update_data and update_data["cnpj"]:
-            if not self._validar_cnpj(update_data["cnpj"]):
-                raise ValidationError(f"CNPJ {update_data['cnpj']} é inválido.")
+            cnpj = re.sub(r"\D", "", update_data["cnpj"])
+            if not self._validar_cnpj(cnpj):
+                raise ValidationError("CNPJ inválido.")
             existente = (
                 self.db.query(Fornecedor)
-                .filter(Fornecedor.cnpj == update_data["cnpj"], Fornecedor.id != id)
+                .filter(Fornecedor.cnpj == cnpj, Fornecedor.id != id)
                 .first()
             )
             if existente:
-                raise DuplicateError(f"Fornecedor com CNPJ {update_data['cnpj']} já existe.")
+                raise DuplicateError("Já existe fornecedor cadastrado com este CNPJ.")
+            data = data.model_copy(update={"cnpj": cnpj})
         return super().update(id, data)
 
     def get_by_cnpj(self, cnpj: str) -> Fornecedor:
