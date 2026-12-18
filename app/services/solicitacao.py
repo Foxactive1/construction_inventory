@@ -104,7 +104,7 @@ class SolicitacaoService(BaseService[SolicitacaoMaterial, SolicitacaoMaterialCre
             raise NotFoundError(f"Aprovador {aprovador_id} não encontrado.")
 
         perfil_nome = aprovador.perfil.nome.lower() if hasattr(aprovador, 'perfil') and aprovador.perfil else ""
-        if perfil_nome not in ("admin", "gerente"):
+        if perfil_nome not in ("admin", "gerente", "gestor"):
             raise ValidationError("Apenas gerentes ou administradores podem recusar solicitações.")
 
         sol.status = StatusSolicitacao.RECUSADA
