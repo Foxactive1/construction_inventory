@@ -3,7 +3,7 @@ from typing import List
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_db, get_current_active_user
+from app.api.deps import get_db, get_current_active_user, require_almoxarife_or_above, require_gerente_or_above
 from app.schemas import ContagemInventarioCreate, ContagemInventarioUpdate, ContagemInventarioResponse
 from app.services import ContagemInventarioService
 from app.services.exceptions import NotFoundError, InvalidStatusTransitionError
@@ -36,7 +36,7 @@ def get_contagem(
 def create_contagem(
     data: ContagemInventarioCreate,
     db: Session = Depends(get_db),
-    current_user = Depends(get_current_active_user),
+    current_user = Depends(require_almoxarife_or_above),
 ):
     service = ContagemInventarioService(db)
     try:
@@ -49,7 +49,7 @@ def update_contagem(
     contagem_id: int,
     data: ContagemInventarioUpdate,
     db: Session = Depends(get_db),
-    current_user = Depends(get_current_active_user),
+    current_user = Depends(require_almoxarife_or_above),
 ):
     service = ContagemInventarioService(db)
     try:
@@ -61,7 +61,7 @@ def update_contagem(
 def delete_contagem(
     contagem_id: int,
     db: Session = Depends(get_db),
-    current_user = Depends(get_current_active_user),
+    current_user = Depends(require_almoxarife_or_above),
 ):
     service = ContagemInventarioService(db)
     try:
@@ -73,7 +73,7 @@ def delete_contagem(
 def finalizar_contagem(
     contagem_id: int,
     db: Session = Depends(get_db),
-    current_user = Depends(get_current_active_user),
+    current_user = Depends(require_gerente_or_above),
 ):
     service = ContagemInventarioService(db)
     try:
@@ -85,7 +85,7 @@ def finalizar_contagem(
 def aprovar_contagem(
     contagem_id: int,
     db: Session = Depends(get_db),
-    current_user = Depends(get_current_active_user),
+    current_user = Depends(require_gerente_or_above),
 ):
     service = ContagemInventarioService(db)
     try:
@@ -97,7 +97,7 @@ def aprovar_contagem(
 def cancelar_contagem(
     contagem_id: int,
     db: Session = Depends(get_db),
-    current_user = Depends(get_current_active_user),
+    current_user = Depends(require_gerente_or_above),
 ):
     service = ContagemInventarioService(db)
     try:
