@@ -2,136 +2,65 @@
 from typing import List
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
-from decimal import Decimal
-import logging
 
-from app.api.deps import get_db, get_current_active_user, require_gerente_or_above, require_almoxarife_or_above, require_admin
-from app.schemas import (
-    PedidoCompraCreate, 
-    PedidoCompraUpdate, 
-    PedidoCompraResponse,
-    StatusAlteracaoRequest,  # NOVO: Schema para alteração de status
-    RecebimentoRequest,      # NOVO: Schema para recebimento
-)
+from app.api.deps import get_db, get_current_active_user, require_gerente_or_above, require_almoxarife_or_above
+from app.schemas import PedidoCompraCreate, PedidoCompraUpdate, PedidoCompraResponse, StatusAlteracaoRequest, RecebimentoRequest
 from app.services import PedidoCompraService
 from app.services.exceptions import NotFoundError, InvalidStatusTransitionError, ValidationError
-from app.models.pedido_compra import StatusPedidoCompra  # CORREÇÃO: Import no topo
-
-logger = logging.getLogger("pedidos")
+from app.models.pedido_compra import StatusPedidoCompra
 
 router = APIRouter()
 
+
 @router.get("/", response_model=List[PedidoCompraResponse])
-def list_pedidos(
-    skip: int = 0,
-    limit: int = 100,
-    db: Session = Depends(get_db),
-    current_user = Depends(get_current_active_user),
-):
-    """Lista pedidos de compra."""
-    service = PedidoCompraService(db)
-    return service.get_all(skip=skip, limit=limit)
+def list_pedidos(skip: int = 0, limit: int = 100, db: Session = Depends(get_db), current_user=Depends(get_current_active_user)):
+    return PedidoCompraService(db).get_all(skip=skip, limit=limit)
+
 
 @router.get("/{pedido_id}", response_model=PedidoCompraResponse)
-def get_pedido(
-    pedido_id: int,
-    db: Session = Depends(get_db),
-    current_user = Depends(get_current_active_user),
-):
-    """Obtém um pedido por ID."""
-    service = PedidoCompraService(db)
+def get_pedido(pedido_id: int, db: Session = Depends(get_db), current_user=Depends(get_current_active_user)):
     try:
-        return service.get(pedido_id)
-    except NotFoundError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+        return PedidoCompraService(db).get(pedido_id)
+    except NotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
 
 @router.post("/", response_model=PedidoCompraResponse, status_code=status.HTTP_201_CREATED)
-def create_pedido(
-    data: PedidoCompraCreate,
-    db: Session = Depends(get_db),
-    current_user = Depends(require_almoxarife_or_above),
-):
-    """Cria um novo pedido de compra. Requer almoxarife ou superior."""
-    service = PedidoCompraService(db)
+def create_pedido(data: PedidoCompraCreate, db: Session = Depends(get_db), current_user=Depends(require_almoxarife_or_above)):
     try:
-        pedido = service.create(data)
-        logger.info(f"Pedido {pedido.id} criado por {current_user.email}")
-        return pedido
-    except (NotFoundError, ValidationError) as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        payload = data.model_copy(update={"usuario_id": current_user.id, "status": StatusPedidoCompra.RASCUNHO})
+        return PedidoCompraService(db).create(payload)
+    except NotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValidationError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
 
 @router.put("/{pedido_id}", response_model=PedidoCompraResponse)
-def update_pedido(
-    pedido_id: int,
-    data: PedidoCompraUpdate,
-    db: Session = Depends(get_db),
-    current_user = Depends(require_almoxarife_or_above),
-):
-    """Atualiza um pedido de compra."""
-    service = PedidoCompraService(db)
+def update_pedido(pedido_id: int, data: PedidoCompraUpdate, db: Session = Depends(get_db), current_user=Depends(require_almoxarife_or_above)):
     try:
-        pedido = service.update(pedido_id, data)
-        logger.info(f"Pedido {pedido_id} atualizado por {current_user.email}")
-        return pedido
-    except NotFoundError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+        return PedidoCompraService(db).update(pedido_id, data)
+    except NotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except (ValidationError, InvalidStatusTransitionError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
-@router.delete("/{pedido_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_pedido(
-    pedido_id: int,
-    db: Session = Depends(get_db),
-    current_user = Depends(require_admin),  # Apenas admin pode deletar
-):
-    """Remove um pedido de compra."""
-    service = PedidoCompraService(db)
-    raise HTTPException(status_code=409, detail="Este registro deve ser encerrado ou inativado pelo fluxo operacional para preservar o histórico.")
 
-# CORREÇÃO: Usa schema no body em vez de query param
 @router.patch("/{pedido_id}/status", response_model=PedidoCompraResponse)
-def alterar_status_pedido(
-    pedido_id: int,
-    body: StatusAlteracaoRequest,  # CORREÇÃO: Recebe no body, não query param
-    db: Session = Depends(get_db),
-    current_user = Depends(require_gerente_or_above),
-):
-    """
-    Altera o status de um pedido.
-    CORREÇÃO: Recebe status no body e requer gerente ou superior.
-    """
+def alterar_status_pedido(pedido_id: int, body: StatusAlteracaoRequest, db: Session = Depends(get_db), current_user=Depends(require_gerente_or_above)):
     try:
-        status_enum = StatusPedidoCompra(body.novo_status)
-    except ValueError:
-        raise HTTPException(status_code=400, detail="Status inválido")
+        return PedidoCompraService(db).alterar_status(pedido_id, StatusPedidoCompra(body.novo_status), current_user.id)
+    except (NotFoundError, InvalidStatusTransitionError, ValidationError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
-    service = PedidoCompraService(db)
-    try:
-        pedido = service.alterar_status(pedido_id, status_enum)
-        logger.info(
-            f"Status do pedido {pedido_id} alterado para {body.novo_status} "
-            f"por {current_user.email}"
-        )
-        return pedido
-    except (NotFoundError, InvalidStatusTransitionError) as e:
-        raise HTTPException(status_code=400, detail=str(e))
 
-# CORREÇÃO: Usa schema no body em vez de query param
 @router.post("/itens/{item_id}/receber", response_model=PedidoCompraResponse)
-def receber_item_pedido(
-    item_id: int,
-    body: RecebimentoRequest,  # CORREÇÃO: Recebe no body
-    db: Session = Depends(get_db),
-    current_user = Depends(require_almoxarife_or_above),
-):
-    """
-    Registra recebimento de item de pedido.
-    CORREÇÃO: Recebe quantidade no body e requer almoxarife ou superior.
-    """
+def receber_item_pedido(item_id: int, body: RecebimentoRequest, db: Session = Depends(get_db), current_user=Depends(require_almoxarife_or_above)):
     service = PedidoCompraService(db)
     try:
-        item = service.receber_item(item_id, body.quantidade)
-        logger.info(
-            f"Item {item_id} recebido (qtd: {body.quantidade}) por {current_user.email}"
-        )
+        item = service.receber_item(item_id, body.quantidade, current_user.id)
         return service.get(item.pedido_id)
-    except (NotFoundError, ValidationError) as e:
-        raise HTTPException(status_code=400, detail=str(e))
+    except NotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except (ValidationError, InvalidStatusTransitionError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
