@@ -146,7 +146,9 @@ export default function App() {
     { id: "overview", label: "Visão geral", icon: LayoutDashboard },
     { id: "materials", label: "Materiais", icon: Package },
     { id: "stock", label: "Estoque", icon: Boxes },
-    { id: "requests", label: "Solicitações", icon: ClipboardList },\n    { id: "purchases", label: "Compras", icon: Truck },\n    { id: "suppliers", label: "Fornecedores", icon: Building2 },
+    { id: "requests", label: "Solicitações", icon: ClipboardList },
+    { id: "purchases", label: "Compras", icon: Truck },
+    { id: "suppliers", label: "Fornecedores", icon: Building2 },
   ];
 
   return <div className="app-shell">
