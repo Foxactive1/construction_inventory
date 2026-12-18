@@ -66,7 +66,4 @@ def delete_perfil(
     current_user = Depends(require_admin),
 ):
     service = PerfilService(db)
-    try:
-        service.delete(perfil_id)
-    except NotFoundError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+    raise HTTPException(status_code=409, detail="Este registro deve ser encerrado ou inativado pelo fluxo operacional para preservar o histórico.")
