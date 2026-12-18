@@ -23,3 +23,13 @@ def test_purchase_order_accepts_multiple_items():
         ],
     )
     assert len(payload.itens) == 2
+
+from app.services.material import FornecedorService
+
+
+def test_supplier_cnpj_accepts_legacy_numeric_and_new_alphanumeric_formats():
+    service = FornecedorService(db=None)
+    assert service._validar_cnpj("11.222.333/0001-81")
+    assert service._validar_cnpj("12.ABC.345/01DE-35")
+    assert not service._validar_cnpj("12.ABC.345/01DE-36")
+    assert not service._validar_cnpj("ABCDEFGHIJKL12")
