@@ -1,18 +1,22 @@
 from typing import Optional
-from pydantic import BaseModel, Field, ConfigDict
+
+from pydantic import ConfigDict, Field
+
+from app.schemas.base import IdPositivo, InputModel, ResponseModel
 
 
-class ObraUsuarioCreate(BaseModel):
-    usuario_id: int = Field(..., gt=0)
-    papel: Optional[str] = Field(None, max_length=50)
+class ObraUsuarioCreate(InputModel):
+    usuario_id: IdPositivo
+    papel: Optional[str] = Field(None, min_length=1, max_length=50)
 
 
-class ObraUsuarioResponse(BaseModel):
+class ObraUsuarioResponse(ResponseModel):
     id: int
     obra_id: int
     usuario_id: int
     papel: Optional[str] = None
     usuario_nome: str
+    # Masked (empty) for readers below operador level; see obras endpoint.
     usuario_email: str
 
     model_config = ConfigDict(from_attributes=True)
