@@ -3,18 +3,21 @@ from typing import List
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
-from sqlalchemy import or_
+from sqlalchemy import and_, or_
+from sqlalchemy.orm import selectinload
 
 from app.api.deps import (
-    accessible_obra_ids,
+    clamp_pagination,
     get_db,
     get_current_active_user,
-    has_obra_access,
     is_admin,
+    obra_ids_with_min_level,
     require_gerente_or_above,
     require_almoxarife_or_above,
     require_obra_access,
+    require_obra_level,
 )
+from app.core.roles import OPERADOR_LEVEL, role_level
 from app.models.pedido_compra import ItemPedidoCompra, PedidoCompra
 from app.schemas import PedidoCompraCreate, PedidoCompraUpdate, PedidoCompraResponse, StatusAlteracaoRequest, RecebimentoRequest
 from app.services import PedidoCompraService
@@ -25,25 +28,36 @@ router = APIRouter()
 
 
 def _require_pedido_access(db, current_user, pedido) -> None:
-    """Obra-bound orders follow obra isolation; central orders (no obra)
-    stay visible to their creator and to admins."""
-    if is_admin(current_user) or pedido.usuario_id == current_user.id:
+    """Obra-bound orders follow current obra membership (item 9): the
+    creator keeps no perpetual access after leaving the obra. Central
+    orders (no obra) stay with their creator; admins see everything.
+    Obra orders also require operador+ effective level (valores)."""
+    if is_admin(current_user):
         return
-    if pedido.obra_id is None or not has_obra_access(db, current_user, pedido.obra_id):
+    if pedido.obra_id is None:
+        if pedido.usuario_id == current_user.id:
+            return
+        raise HTTPException(status_code=403, detail="Você não tem acesso a este pedido.")
+    allowed = obra_ids_with_min_level(db, current_user, OPERADOR_LEVEL) or set()
+    if pedido.obra_id not in allowed:
         raise HTTPException(status_code=403, detail="Você não tem acesso a este pedido.")
 
 
 @router.get("/", response_model=List[PedidoCompraResponse])
 def list_pedidos(skip: int = 0, limit: int = 100, db: Session = Depends(get_db), current_user=Depends(get_current_active_user)):
+    skip, limit = clamp_pagination(skip, limit)
+    query = db.query(PedidoCompra).options(selectinload(PedidoCompra.itens))
     if is_admin(current_user):
-        return PedidoCompraService(db).get_all(skip=skip, limit=limit)
-    allowed = accessible_obra_ids(db, current_user)
+        return query.order_by(PedidoCompra.id.desc()).offset(skip).limit(limit).all()
+    allowed = obra_ids_with_min_level(db, current_user, OPERADOR_LEVEL) or set()
     return (
-        db.query(PedidoCompra)
-        .filter(or_(PedidoCompra.obra_id.in_(allowed), PedidoCompra.usuario_id == current_user.id))
+        query.filter(or_(
+            PedidoCompra.obra_id.in_(allowed),
+            and_(PedidoCompra.obra_id.is_(None), PedidoCompra.usuario_id == current_user.id),
+        ))
         .order_by(PedidoCompra.id.desc())
-        .offset(max(skip, 0))
-        .limit(min(max(limit, 1), 1000))
+        .offset(skip)
+        .limit(limit)
         .all()
     )
 
@@ -62,6 +76,7 @@ def get_pedido(pedido_id: int, db: Session = Depends(get_db), current_user=Depen
 def create_pedido(data: PedidoCompraCreate, db: Session = Depends(get_db), current_user=Depends(require_almoxarife_or_above)):
     if data.obra_id is not None:
         require_obra_access(db, current_user, data.obra_id)
+        require_obra_level(db, current_user, data.obra_id, OPERADOR_LEVEL)
     try:
         payload = data.model_copy(update={"usuario_id": current_user.id, "status": StatusPedidoCompra.RASCUNHO})
         return PedidoCompraService(db).create(payload)
@@ -77,6 +92,7 @@ def update_pedido(pedido_id: int, data: PedidoCompraUpdate, db: Session = Depend
         _require_pedido_access(db, current_user, PedidoCompraService(db).get(pedido_id))
         if data.obra_id is not None:
             require_obra_access(db, current_user, data.obra_id)
+            require_obra_level(db, current_user, data.obra_id, OPERADOR_LEVEL)
         return PedidoCompraService(db).update(pedido_id, data)
     except NotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
