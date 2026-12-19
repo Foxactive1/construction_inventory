@@ -2,100 +2,83 @@
 from __future__ import annotations
 
 import logging
-import os
 from contextlib import contextmanager
 from typing import Generator
 
-from dotenv import load_dotenv
-from sqlalchemy import create_engine
-from sqlalchemy.orm import scoped_session, sessionmaker
+from sqlalchemy import create_engine, event
+from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import NullPool
 
+from app.core.config import settings
 from app.models import Base  # Importa a Base centralizada dos modelos
 
-# -----------------------------------------------------------------------------
-# Carregar variáveis de ambiente do arquivo .env (se existir)
-# -----------------------------------------------------------------------------
-load_dotenv('.env')
-
-# -----------------------------------------------------------------------------
-# Configuração de logging
-# -----------------------------------------------------------------------------
 logger = logging.getLogger(__name__)
-
-# -----------------------------------------------------------------------------
-# Configuração da URL do banco de dados
-# -----------------------------------------------------------------------------
-from app.core.config import settings
 
 DATABASE_URL = settings.DATABASE_URL
 
-# -----------------------------------------------------------------------------
-# Engine e Session (com scoped_session para segurança em multi-thread)
-# -----------------------------------------------------------------------------
 if DATABASE_URL.startswith("sqlite"):
-    # SQLite: necessário para uso em múltiplas threads (Streamlit)
     engine_args = {
-        "connect_args": {"check_same_thread": False},
-        "poolclass": NullPool,  # Evita pool para SQLite (cada conexão é independente)
+        "connect_args": {"check_same_thread": False, "timeout": 30},
+        "poolclass": NullPool,
     }
 else:
-    # PostgreSQL ou outros bancos: pool padrão com reconexão automática
+    # PostgreSQL: pool padrão com reconexão automática
     engine_args = {
         "pool_size": 5,
         "max_overflow": 10,
-        "pool_pre_ping": True,   # Verifica se a conexão está ativa antes de usar
-        "pool_recycle": 3600,    # Recicla conexões após 1 hora (evita timeouts)
-        "pool_timeout": 30,      # Tempo máximo para obter conexão do pool
+        "pool_pre_ping": True,
+        "pool_recycle": 3600,
+        "pool_timeout": 30,
     }
 
 engine = create_engine(DATABASE_URL, **engine_args)
 
-# Fábrica de sessões com escopo por thread (importante para Streamlit)
-SessionLocal = scoped_session(
-    sessionmaker(autocommit=False, autoflush=False, bind=engine)
-)
 
-# -----------------------------------------------------------------------------
-# Funções auxiliares
-# -----------------------------------------------------------------------------
+def _enable_sqlite_foreign_keys(dbapi_connection, _connection_record) -> None:
+    """SQLite ignores FKs unless asked per connection (pacote 3, item 14)."""
+    cursor = dbapi_connection.cursor()
+    try:
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.execute("PRAGMA busy_timeout=30000")
+    finally:
+        cursor.close()
+
+
+if DATABASE_URL.startswith("sqlite"):
+    event.listen(engine, "connect", _enable_sqlite_foreign_keys)
+
+# Plain sessionmaker (pacote 3, item 18): each request/script creates
+# and closes its own Session. scoped_session's thread-local registry
+# is unnecessary under FastAPI's threadpool and could leak identity-map
+# state between requests sharing a thread.
+SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+
 
 def init_db() -> None:
-    """
-    Cria todas as tabelas no banco de dados.
-    Deve ser chamado na inicialização da aplicação (startup event).
-    """
+    """Cria todas as tabelas (dev/test; produção usa Alembic)."""
     logger.info("Inicializando banco de dados (%s)", DATABASE_URL.split("://", 1)[0])
     try:
-        # Importa todos os modelos para garantir que estejam registrados na Base.metadata
         import app.models  # noqa: F401
+
         Base.metadata.create_all(bind=engine)
         logger.info("Tabelas criadas/verificadas com sucesso.")
-    except Exception as e:
+    except Exception:
         logger.exception("Erro ao criar tabelas no banco de dados.")
         raise
 
 
 def get_db() -> Generator:
-    """
-    Dependência FastAPI para fornecer uma sessão de banco de dados por requisição.
-    Deve ser usada com Depends(get_db) nos endpoints.
-    A sessão é removida do escopo da thread automaticamente ao final.
-    """
+    """FastAPI dependency: one Session per request, always closed."""
     db = SessionLocal()
     try:
         yield db
     finally:
-        # Remove a sessão do registro da thread e devolve a conexão ao pool
-        SessionLocal.remove()
+        db.close()
 
 
 @contextmanager
 def session_scope() -> Generator:
-    """
-    Context manager para uso fora de endpoints (scripts, testes, tarefas).
-    Garante commit/rollback automático e limpeza da sessão thread-local.
-    """
+    """Context manager fora de endpoints: commit/rollback + close."""
     session = SessionLocal()
     try:
         yield session
@@ -104,5 +87,4 @@ def session_scope() -> Generator:
         session.rollback()
         raise
     finally:
-        # Importante: remove a sessão da thread para evitar vazamentos
-        SessionLocal.remove()
+        session.close()

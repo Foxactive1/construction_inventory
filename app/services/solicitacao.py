@@ -3,7 +3,8 @@ from decimal import Decimal
 from sqlalchemy.orm import Session
 import logging
 
-from app.models import SolicitacaoMaterial, StatusSolicitacao, Usuario, TipoMovimentacao
+from app.core.roles import GERENTE_LEVEL, role_level
+from app.models import Material, Obra, SolicitacaoMaterial, StatusObra, StatusSolicitacao, Usuario, TipoMovimentacao
 from app.schemas import SolicitacaoMaterialCreate, SolicitacaoMaterialUpdate, MovimentacaoEstoqueCreate
 from app.services.auditoria import registrar_auditoria
 from app.services.base import BaseService
@@ -53,13 +54,32 @@ class SolicitacaoService(BaseService[SolicitacaoMaterial, SolicitacaoMaterialCre
         return super().create(data)
 
     def _validate_relations(self, obra_id: int, material_id: int, usuario_id: int):
-        from app.models import Obra, Material, Usuario
-        if not self.db.query(Obra).filter(Obra.id == obra_id).first():
+        obra = self.db.query(Obra).filter(Obra.id == obra_id).first()
+        if not obra:
             raise NotFoundError(f"Obra {obra_id} não encontrada.")
-        if not self.db.query(Material).filter(Material.id == material_id).first():
+        if obra.status != StatusObra.ATIVA:
+            raise ValidationError(
+                f"Obra {obra.codigo} está {obra.status.value}; "
+                "solicitações exigem obra ativa."
+            )
+        material = self.db.query(Material).filter(Material.id == material_id).first()
+        if not material:
             raise NotFoundError(f"Material {material_id} não encontrado.")
-        if not self.db.query(Usuario).filter(Usuario.id == usuario_id).first():
-            raise NotFoundError(f"Usuário {usuario_id} não encontrado.")
+        if not material.ativo:
+            raise ValidationError(f"Material {material.codigo} está inativo.")
+        usuario = self.db.query(Usuario).filter(Usuario.id == usuario_id).first()
+        if not usuario or not usuario.ativo:
+            raise NotFoundError(f"Usuário ativo {usuario_id} não encontrado.")
+
+    def update(self, id: int, data: SolicitacaoMaterialUpdate) -> SolicitacaoMaterial:
+        """Generic edit cannot bypass the flow (item 8): only
+        quantidade/justificativa (schema-enforced), only while pendente."""
+        sol = self.get(id)
+        if sol.status != StatusSolicitacao.PENDENTE:
+            raise InvalidStatusTransitionError(
+                "Somente solicitações pendentes podem ser editadas."
+            )
+        return super().update(id, data)
 
     def _validate_usuario(self, usuario_id: int):
         from app.models import Usuario
@@ -79,9 +99,7 @@ class SolicitacaoService(BaseService[SolicitacaoMaterial, SolicitacaoMaterialCre
         if not aprovador:
             raise NotFoundError(f"Aprovador {aprovador_id} não encontrado.")
 
-        # CORREÇÃO: Verifica se aprovador tem perfil adequado
-        perfil_nome = aprovador.perfil.nome.lower() if hasattr(aprovador, 'perfil') and aprovador.perfil else ""
-        if perfil_nome not in ("admin", "gerente", "gestor"):
+        if role_level(aprovador) < GERENTE_LEVEL:
             raise ValidationError("Apenas gerentes ou administradores podem aprovar solicitações.")
 
         sol.status = StatusSolicitacao.APROVADA
@@ -110,8 +128,7 @@ class SolicitacaoService(BaseService[SolicitacaoMaterial, SolicitacaoMaterialCre
         if not aprovador:
             raise NotFoundError(f"Aprovador {aprovador_id} não encontrado.")
 
-        perfil_nome = aprovador.perfil.nome.lower() if hasattr(aprovador, 'perfil') and aprovador.perfil else ""
-        if perfil_nome not in ("admin", "gerente", "gestor"):
+        if role_level(aprovador) < GERENTE_LEVEL:
             raise ValidationError("Apenas gerentes ou administradores podem recusar solicitações.")
 
         sol.status = StatusSolicitacao.RECUSADA
@@ -182,7 +199,7 @@ class SolicitacaoService(BaseService[SolicitacaoMaterial, SolicitacaoMaterialCre
             self.db.query(self.model)
             .filter(self.model.status == status)
             .order_by(self.model.id.desc())
-            .offset(skip)
-            .limit(limit)
+            .offset(max(int(skip), 0))
+            .limit(min(max(int(limit), 1), 1000))
             .all()
         )

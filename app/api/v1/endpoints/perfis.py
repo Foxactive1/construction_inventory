@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_db, require_admin
 from app.schemas import PerfilCreate, PerfilUpdate, PerfilResponse
 from app.services import PerfilService
-from app.services.exceptions import NotFoundError, DuplicateError
+from app.services.exceptions import NotFoundError, DuplicateError, ValidationError
 
 router = APIRouter()
 
@@ -58,6 +58,8 @@ def update_perfil(
         raise HTTPException(status_code=404, detail=str(e))
     except DuplicateError as e:
         raise HTTPException(status_code=409, detail=str(e))
+    except ValidationError as e:
+        raise HTTPException(status_code=409, detail=str(e))
 
 @router.delete("/{perfil_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_perfil(
@@ -65,5 +67,11 @@ def delete_perfil(
     db: Session = Depends(get_db),
     current_user = Depends(require_admin),
 ):
+    # Real delete when unused; explicit 409 when protected/in use.
     service = PerfilService(db)
-    raise HTTPException(status_code=409, detail="Este registro deve ser encerrado ou inativado pelo fluxo operacional para preservar o histórico.")
+    try:
+        service.delete(perfil_id)
+    except NotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except (ValidationError, DuplicateError) as e:
+        raise HTTPException(status_code=409, detail=str(e))

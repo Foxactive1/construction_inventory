@@ -75,14 +75,20 @@ def garantir_admin(
     ``criado``/``promovido``/``senha_redefinida``/``ja_admin``.
     Levanta ``RuntimeError`` com mensagem clara em configuração inválida.
     """
-    email = (email or "").strip()
+    email = (email or "").strip().lower()
     if not email:
         raise RuntimeError(
             "Defina SEED_ADMIN_EMAIL explicitamente (não há email padrão de admin)."
         )
 
     perfil_admin = garantir_perfis_base(session)["admin"]
-    admin = session.query(Usuario).filter_by(email=email).first()
+    from sqlalchemy import func
+
+    admin = (
+        session.query(Usuario)
+        .filter(func.lower(Usuario.email) == email)
+        .first()
+    )
 
     if admin is None:
         if not senha or len(senha) < SENHA_MINIMA:

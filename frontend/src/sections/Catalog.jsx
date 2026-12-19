@@ -1,6 +1,15 @@
 import { Plus, Search } from "lucide-react";
+import { SectionError } from "../components/ui.jsx";
 
-export function MaterialsSection({ data, rows, query, setQuery, openModal }) {
+export function MaterialsSection({
+  data,
+  rows,
+  query,
+  setQuery,
+  openModal,
+  sectionError,
+  onRetry,
+}) {
   return (
     <section className="panel">
       <div className="panel-head">
@@ -10,21 +19,24 @@ export function MaterialsSection({ data, rows, query, setQuery, openModal }) {
         </div>
         <div className="panel-actions">
           <div className="search-box">
-            <Search size={16} />
+            <Search size={16} aria-hidden="true" />
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Buscar material..."
+              aria-label="Buscar material"
             />
           </div>
           <button
+            type="button"
             className="primary compact"
             onClick={() => openModal("material")}
           >
-            <Plus size={15} /> Novo material
+            <Plus size={15} aria-hidden="true" /> Novo material
           </button>
         </div>
       </div>
+      <SectionError message={sectionError} onRetry={onRetry} />
       <div className="table-wrap">
         <table>
           <thead>
@@ -37,33 +49,37 @@ export function MaterialsSection({ data, rows, query, setQuery, openModal }) {
             </tr>
           </thead>
           <tbody>
-            {rows.map((m) => (
-              <tr key={m.id}>
-                <td>{m.codigo || "—"}</td>
-                <td>
-                  <b>{m.nome}</b>
-                </td>
-                <td>
-                  {m.categoria?.nome ||
-                    data.categorias.find((c) => c.id === m.categoria_id)
-                      ?.nome ||
-                    "—"}
-                </td>
-                <td>{m.estoque_minimo ?? "—"}</td>
-                <td>
-                  <span
-                    className={
-                      m.ativo === false ? "tag muted-tag" : "tag success"
-                    }
-                  >
-                    {m.ativo === false ? "Inativo" : "Ativo"}
-                  </span>
-                </td>
-              </tr>
-            ))}
+            {rows.map((m) => {
+              const categoria =
+                m.categoria ||
+                data.categorias.find((c) => c.id === m.categoria_id);
+              return (
+                <tr key={m.id}>
+                  <td>{m.codigo || "—"}</td>
+                  <td>
+                    <b>{m.nome}</b>
+                  </td>
+                  <td>
+                    {categoria
+                      ? `${categoria.nome}${categoria.ativo === false ? " (inativa)" : ""}`
+                      : "—"}
+                  </td>
+                  <td>{m.estoque_minimo ?? "—"}</td>
+                  <td>
+                    <span
+                      className={
+                        m.ativo === false ? "tag muted-tag" : "tag success"
+                      }
+                    >
+                      {m.ativo === false ? "Inativo" : "Ativo"}
+                    </span>
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
-        {!rows.length && (
+        {!rows.length && !sectionError && (
           <div className="empty">Nenhum material encontrado.</div>
         )}
       </div>
@@ -71,7 +87,7 @@ export function MaterialsSection({ data, rows, query, setQuery, openModal }) {
   );
 }
 
-export function StockSection({ data, openModal }) {
+export function StockSection({ data, openModal, sectionError, onRetry }) {
   return (
     <section className="panel">
       <div className="panel-head">
@@ -82,12 +98,14 @@ export function StockSection({ data, openModal }) {
           </p>
         </div>
         <button
+          type="button"
           className="primary compact"
           onClick={() => openModal("movement")}
         >
-          <Plus size={15} /> Registrar movimentação
+          <Plus size={15} aria-hidden="true" /> Registrar movimentação
         </button>
       </div>
+      <SectionError message={sectionError} onRetry={onRetry} />
       <div className="table-wrap">
         <table>
           <thead>
@@ -102,8 +120,10 @@ export function StockSection({ data, openModal }) {
           <tbody>
             {data.estoque.map((item) => {
               const m = data.materiais.find((x) => x.id === item.material_id);
+              const minimo = Number(m?.estoque_minimo || 0);
+              // Minimum 0 = no alert threshold, not permanently critical.
               const critical =
-                m && Number(item.quantidade) <= Number(m.estoque_minimo || 0);
+                m && minimo > 0 && Number(item.quantidade) <= minimo;
               return (
                 <tr key={item.id}>
                   <td>
@@ -132,7 +152,7 @@ export function StockSection({ data, openModal }) {
             })}
           </tbody>
         </table>
-        {!data.estoque.length && (
+        {!data.estoque.length && !sectionError && (
           <div className="empty">
             Nenhum saldo cadastrado. Registre uma entrada para iniciar o
             controle.
@@ -143,7 +163,7 @@ export function StockSection({ data, openModal }) {
   );
 }
 
-export function SuppliersSection({ data, openModal }) {
+export function SuppliersSection({ data, openModal, sectionError, onRetry }) {
   return (
     <section className="panel">
       <div className="panel-head">
@@ -152,12 +172,14 @@ export function SuppliersSection({ data, openModal }) {
           <p>Cadastro, contatos e situação cadastral</p>
         </div>
         <button
+          type="button"
           className="primary compact"
           onClick={() => openModal("supplier")}
         >
-          <Plus size={15} /> Novo fornecedor
+          <Plus size={15} aria-hidden="true" /> Novo fornecedor
         </button>
       </div>
+      <SectionError message={sectionError} onRetry={onRetry} />
       <div className="table-wrap">
         <table>
           <thead>
@@ -189,7 +211,7 @@ export function SuppliersSection({ data, openModal }) {
             ))}
           </tbody>
         </table>
-        {!data.fornecedores.length && (
+        {!data.fornecedores.length && !sectionError && (
           <div className="empty">Nenhum fornecedor cadastrado.</div>
         )}
       </div>

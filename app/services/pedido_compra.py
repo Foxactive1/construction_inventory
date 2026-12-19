@@ -37,12 +37,15 @@ class PedidoCompraService(BaseService[PedidoCompra, PedidoCompraCreate, PedidoCo
             raise ValidationError("Usuário responsável pelo pedido inválido ou inativo.")
         if not data.itens:
             raise ValidationError("Pedido deve conter ao menos um item.")
+        materiais = [item.material_id for item in data.itens]
+        if len(set(materiais)) != len(materiais):
+            raise ValidationError("Material repetido no pedido; some as quantidades em um único item.")
         for item in data.itens:
             material = self.db.query(Material).filter(Material.id == item.material_id).first()
             if not material or not material.ativo:
                 raise NotFoundError(f"Material {item.material_id} não encontrado ou inativo.")
-            if item.quantidade <= 0 or item.valor_unitario < 0:
-                raise ValidationError("Quantidade deve ser positiva e valor unitário não pode ser negativo.")
+            if item.quantidade <= 0 or item.valor_unitario <= 0:
+                raise ValidationError("Quantidade e valor unitário devem ser maiores que zero.")
 
         pedido = PedidoCompra(
             fornecedor_id=data.fornecedor_id,

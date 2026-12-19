@@ -1,17 +1,25 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Boxes,
   Building2,
   Check,
   ClipboardList,
+  Factory,
   LayoutDashboard,
+  Loader2,
   Package,
   RefreshCw,
   Truck,
   X,
 } from "lucide-react";
-import { API, request, requestAll } from "./api/client.js";
+import pkg from "../package.json";
+import {
+  API_CONFIG_MISSING,
+  loginRequest,
+  request,
+  requestAll,
+} from "./api/client.js";
 import Login from "./components/Login.jsx";
 import { OperationModals } from "./components/modals.jsx";
 import { Sidebar } from "./components/Sidebar.jsx";
@@ -36,6 +44,39 @@ const EMPTY = {
   unidades: [],
 };
 
+const CONFIG_ERROR = API_CONFIG_MISSING
+  ? "Configuração ausente: VITE_API_BASE_URL não foi definida neste build de produção, então o painel tentará falar com localhost e não alcançará a API. Defina a variável no provedor de hospedagem e faça um novo deploy."
+  : "";
+
+// ativos=false: inactive suppliers/categories/units/materials must be
+// visible with their "Inativo" tag (selects filter them out). The API
+// defaults to active-only, which made those tags dead code.
+const LOAD_ENDPOINTS = [
+  ["obras", "/obras/"],
+  ["materiais", "/materiais/?ativos=false"],
+  ["estoque", "/estoque/"],
+  ["solicitacoes", "/solicitacoes/"],
+  ["pedidos", "/pedidos/"],
+  ["categorias", "/materiais/categorias?ativos=false"],
+  ["unidades", "/materiais/unidades?ativos=false"],
+  ["fornecedores", "/fornecedores/?ativos=false"],
+  // Non-admins get 403 on /usuarios/: that only means "no user list for
+  // selects" (team/responsible fall back to ID), not a section failure.
+  ["usuarios", "/usuarios/", { forbiddenIsEmpty: true }],
+];
+
+const SECTION_LABELS = {
+  obras: "Obras",
+  materiais: "Materiais",
+  estoque: "Estoque",
+  solicitacoes: "Solicitações",
+  pedidos: "Compras",
+  categorias: "Categorias",
+  unidades: "Unidades",
+  fornecedores: "Fornecedores",
+  usuarios: "Usuários",
+};
+
 export default function App() {
   const [token, setToken] = useState(
     () => sessionStorage.getItem("ci_token") || "",
@@ -44,11 +85,14 @@ export default function App() {
     () => sessionStorage.getItem("ci_user") || "",
   );
   const [busy, setBusy] = useState(false);
+  const [waking, setWaking] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [data, setData] = useState(EMPTY);
+  const [sectionErrors, setSectionErrors] = useState({});
+  const [apiStatus, setApiStatus] = useState("idle"); // idle|loading|ok|partial|error
   const [loading, setLoading] = useState(false);
-  const [query, setQuery] = useState("");
+  const [queries, setQueries] = useState({ works: "", materials: "" });
   const [section, setSection] = useState("overview");
   const [modal, setModal] = useState("");
   const [saving, setSaving] = useState(false);
@@ -56,88 +100,152 @@ export default function App() {
   const [team, setTeam] = useState([]);
   const [teamWork, setTeamWork] = useState(null);
   const [teamLoading, setTeamLoading] = useState(false);
+  const [pendingActions, setPendingActions] = useState({});
 
-  const loadData = useCallback(async (currentToken) => {
-    setLoading(true);
-    setError("");
-    try {
-      const endpoints = [
-        "obras/",
-        "materiais/",
-        "estoque/",
-        "solicitacoes/",
-        "pedidos/",
-        "materiais/categorias",
-        "materiais/unidades",
-        "fornecedores/",
-      ];
-      const values = await Promise.all(
-        endpoints.map((path) => requestAll(`/${path}`, currentToken)),
-      );
-      const usuarios = await requestAll("/usuarios/", currentToken).catch(
-        (err) => {
-          // Non-admins get 403 here and simply see no user list; an
-          // expired token (401) must still bubble up to force logout.
-          if (err.status === 401) throw err;
-          return [];
-        },
-      );
-      setData({
-        obras: values[0],
-        usuarios,
-        materiais: values[1],
-        estoque: values[2],
-        solicitacoes: values[3],
-        pedidos: values[4],
-        categorias: values[5],
-        unidades: values[6],
-        fornecedores: values[7],
-      });
-    } catch (err) {
-      if (!handleAuthError(err)) setError(err.message);
-    } finally {
-      setLoading(false);
-    }
+  const loadSeq = useRef(0);
+  const loadAbort = useRef(null);
+  const teamSeq = useRef(0);
+  const savingRef = useRef(false);
+  const pendingRef = useRef(new Set());
+  const dataRef = useRef(data);
+  dataRef.current = data;
+
+  const setSavingBoth = useCallback((value) => {
+    savingRef.current = value;
+    setSaving(value);
   }, []);
 
-  // Any 401 means the stored token is no longer accepted: drop the
-  // session instead of leaving a dead panel behind a generic error.
-  function handleAuthError(err) {
-    if (err?.status !== 401) return false;
-    logout();
-    setError("Sessão expirada. Faça login novamente.");
-    return true;
-  }
+  // Stable handler (Modal subscribes once): reads the saving ref so Esc
+  // and backdrop clicks are refused while a save is in flight.
+  const closeModal = useCallback(() => {
+    if (!savingRef.current) setModal("");
+  }, []);
 
-  function logout() {
+  const logout = useCallback(() => {
+    loadSeq.current += 1;
+    teamSeq.current += 1;
+    loadAbort.current?.abort();
     sessionStorage.removeItem("ci_token");
     sessionStorage.removeItem("ci_user");
     setToken("");
     setUser("");
     setData(EMPTY);
-  }
+    setSectionErrors({});
+    setApiStatus("idle");
+    setNotice("");
+    setModal("");
+    setTeam([]);
+    setTeamWork(null);
+    setQueries({ works: "", materials: "" });
+    setSection("overview");
+  }, []);
+
+  // Any 401 means the stored token is no longer accepted: drop the
+  // session instead of leaving a dead panel behind a generic error.
+  const handleAuthError = useCallback(
+    (err) => {
+      if (err?.status !== 401) return false;
+      logout();
+      setError("Sessão expirada. Faça login novamente.");
+      return true;
+    },
+    [logout],
+  );
+
+  // Partial-failure tolerant load: one endpoint failing (e.g. visitante
+  // gets 403 on estoque/fornecedores) must not zero the whole panel.
+  // Failed sections keep their previous data and get a per-section
+  // error; a 401 anywhere still forces logout. A sequence number +
+  // AbortController make stale responses harmless (user switch, double
+  // refresh).
+  const loadData = useCallback(
+    async (currentToken) => {
+      const seq = ++loadSeq.current;
+      loadAbort.current?.abort();
+      const controller = new AbortController();
+      loadAbort.current = controller;
+      setLoading(true);
+      setApiStatus("loading");
+      const onSlow = () => {
+        if (loadSeq.current === seq) setWaking(true);
+      };
+      try {
+        const results = await Promise.allSettled(
+          LOAD_ENDPOINTS.map(([, path]) =>
+            requestAll(path, currentToken, {
+              signal: controller.signal,
+              onSlow,
+            }),
+          ),
+        );
+        if (loadSeq.current !== seq) return { stale: true };
+        const authFailure = results.find(
+          (r) => r.status === "rejected" && r.reason?.status === 401,
+        );
+        if (authFailure) {
+          handleAuthError(authFailure.reason);
+          return { auth: true };
+        }
+        const next = { ...dataRef.current };
+        const errors = {};
+        let failures = 0;
+        results.forEach((result, index) => {
+          const [key, , opts] = LOAD_ENDPOINTS[index];
+          if (result.status === "fulfilled") {
+            next[key] = Array.isArray(result.value) ? result.value : [];
+          } else if (opts?.forbiddenIsEmpty && result.reason?.status === 403) {
+            next[key] = [];
+          } else {
+            failures += 1;
+            errors[key] =
+              result.reason?.status === 403
+                ? `Seu perfil não tem acesso a ${SECTION_LABELS[key].toLowerCase()}. As demais seções continuam disponíveis.`
+                : `${SECTION_LABELS[key]} não pôde ser carregado: ${result.reason?.message || "erro inesperado."}`;
+          }
+        });
+        setData(next);
+        setSectionErrors(errors);
+        setApiStatus(
+          failures === 0
+            ? "ok"
+            : failures === LOAD_ENDPOINTS.length
+              ? "error"
+              : "partial",
+        );
+        return { failures };
+      } finally {
+        if (loadSeq.current === seq) {
+          setLoading(false);
+          setWaking(false);
+        }
+      }
+    },
+    [handleAuthError],
+  );
 
   async function login(username, password) {
+    if (busy) return;
     setBusy(true);
+    setWaking(false);
     setError("");
     try {
-      const body = new URLSearchParams({ username, password });
-      const response = await fetch(`${API}/auth/login`, {
-        method: "POST",
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body,
+      const payload = await loginRequest(username, password, {
+        onSlow: () => setWaking(true),
       });
-      const payload = await response.json();
-      if (!response.ok)
-        throw new Error(payload.detail || "Não foi possível autenticar.");
       sessionStorage.setItem("ci_token", payload.access_token);
       sessionStorage.setItem("ci_user", username);
+      // Never flash the previous user's data under a new session.
+      setData(EMPTY);
+      setSectionErrors({});
+      setNotice("");
+      setSection("overview");
       setToken(payload.access_token);
       setUser(username);
     } catch (err) {
       setError(err.message);
     } finally {
       setBusy(false);
+      setWaking(false);
     }
   }
 
@@ -145,13 +253,21 @@ export default function App() {
     if (token) loadData(token);
   }, [token, loadData]);
 
+  // Notices expire on their own instead of lingering over later errors.
+  useEffect(() => {
+    if (!notice) return undefined;
+    const timer = setTimeout(() => setNotice(""), 6000);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
   const lowStock = useMemo(
     () =>
       data.estoque.filter((item) => {
         const material = data.materiais.find((m) => m.id === item.material_id);
+        const minimo = Number(material?.estoque_minimo || 0);
+        // Minimum 0 means "no alert threshold", not "always critical".
         return (
-          material &&
-          Number(item.quantidade) <= Number(material.estoque_minimo || 0)
+          material && minimo > 0 && Number(item.quantidade) <= minimo
         );
       }),
     [data.estoque, data.materiais],
@@ -161,18 +277,18 @@ export default function App() {
       data.materiais.filter((m) =>
         `${m.nome} ${m.codigo || ""}`
           .toLowerCase()
-          .includes(query.toLowerCase()),
+          .includes(queries.materials.toLowerCase()),
       ),
-    [data.materiais, query],
+    [data.materiais, queries.materials],
   );
   const workRows = useMemo(
     () =>
       data.obras.filter((o) =>
         `${o.nome} ${o.codigo} ${o.endereco || ""}`
           .toLowerCase()
-          .includes(query.toLowerCase()),
+          .includes(queries.works.toLowerCase()),
       ),
-    [data.obras, query],
+    [data.obras, queries.works],
   );
 
   function openModal(type, initial = {}) {
@@ -180,25 +296,56 @@ export default function App() {
     setError("");
     setModal(type);
   }
-  function closeModal() {
-    if (!saving) setModal("");
-  }
-  async function submit(path, payload, success, method = "POST") {
-    setSaving(true);
-    setError("");
-    setNotice("");
+
+  // Runs a row action at most once per key until it settles (double
+  // click guard); the key also drives the disabled/spinner UI state.
+  async function runAction(key, action) {
+    if (pendingRef.current.has(key)) return;
+    pendingRef.current.add(key);
+    setPendingActions((prev) => ({ ...prev, [key]: true }));
     try {
-      await request(path, token, { method, body: JSON.stringify(payload) });
-      setModal("");
-      setNotice(success);
-      await loadData(token);
-    } catch (err) {
-      if (!handleAuthError(err)) setError(err.message);
+      await action();
     } finally {
-      setSaving(false);
+      pendingRef.current.delete(key);
+      setPendingActions((prev) => {
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
     }
   }
+
+  async function submit(path, payload, success, method = "POST", actionKey) {
+    const run = async () => {
+      if (savingRef.current && !actionKey) return;
+      setSavingBoth(true);
+      setError("");
+      setNotice("");
+      try {
+        await request(path, token, { method, body: JSON.stringify(payload) });
+        setModal("");
+        const reload = await loadData(token);
+        if (reload?.failures) {
+          // Success + reload failure in ONE message, not a green notice
+          // competing with a red banner.
+          setNotice(
+            `${success} Porém, parte da tela não pôde ser atualizada — use "Atualizar" para recarregar.`,
+          );
+        } else if (!reload?.auth && !reload?.stale) {
+          setNotice(success);
+        }
+      } catch (err) {
+        if (!handleAuthError(err)) setError(err.message);
+      } finally {
+        setSavingBoth(false);
+      }
+    };
+    if (actionKey) return runAction(actionKey, run);
+    return run();
+  }
+
   async function openTeam(obra) {
+    const seq = ++teamSeq.current;
     setTeamWork(obra);
     setTeam([]);
     setForm({ usuario_id: "", papel: "" });
@@ -206,16 +353,20 @@ export default function App() {
     setModal("team");
     setTeamLoading(true);
     try {
-      setTeam(await request(`/obras/${obra.id}/usuarios`, token));
+      const members = await request(`/obras/${obra.id}/usuarios`, token);
+      if (teamSeq.current === seq) setTeam(members);
     } catch (err) {
-      if (!handleAuthError(err)) setError(err.message);
+      if (teamSeq.current === seq && !handleAuthError(err))
+        setError(err.message);
     } finally {
-      setTeamLoading(false);
+      if (teamSeq.current === seq) setTeamLoading(false);
     }
   }
+
   async function addTeamMember(e) {
     e.preventDefault();
-    setSaving(true);
+    if (savingRef.current) return;
+    setSavingBoth(true);
     setError("");
     try {
       await request(`/obras/${teamWork.id}/usuarios`, token, {
@@ -231,34 +382,61 @@ export default function App() {
     } catch (err) {
       if (!handleAuthError(err)) setError(err.message);
     } finally {
-      setSaving(false);
-    }
-  }
-  async function removeTeamMember(usuarioId) {
-    setError("");
-    try {
-      await request(`/obras/${teamWork.id}/usuarios/${usuarioId}`, token, {
-        method: "DELETE",
-      });
-      setTeam(await request(`/obras/${teamWork.id}/usuarios`, token));
-      setNotice("Vínculo removido.");
-    } catch (err) {
-      if (!handleAuthError(err)) setError(err.message);
-    }
-  }
-  async function requestAction(id, action, label) {
-    setError("");
-    setNotice("");
-    try {
-      await request(`/solicitacoes/${id}/${action}`, token, { method: "POST" });
-      setNotice(label);
-      await loadData(token);
-    } catch (err) {
-      if (!handleAuthError(err)) setError(err.message);
+      setSavingBoth(false);
     }
   }
 
-  if (!token) return <Login onLogin={login} busy={busy} error={error} />;
+  function removeTeamMember(usuarioId) {
+    return runAction(`team-remove-${usuarioId}`, async () => {
+      setError("");
+      try {
+        await request(`/obras/${teamWork.id}/usuarios/${usuarioId}`, token, {
+          method: "DELETE",
+        });
+        setTeam(await request(`/obras/${teamWork.id}/usuarios`, token));
+        setNotice("Vínculo removido.");
+      } catch (err) {
+        if (!handleAuthError(err)) setError(err.message);
+      }
+    });
+  }
+
+  function requestAction(id, action, label) {
+    return runAction(`solicitacao-${id}-${action}`, async () => {
+      setError("");
+      setNotice("");
+      try {
+        await request(`/solicitacoes/${id}/${action}`, token, {
+          method: "POST",
+        });
+        const reload = await loadData(token);
+        if (reload?.failures)
+          setNotice(
+            `${label} Porém, parte da tela não pôde ser atualizada — use "Atualizar".`,
+          );
+        else if (!reload?.auth && !reload?.stale) setNotice(label);
+      } catch (err) {
+        if (!handleAuthError(err)) setError(err.message);
+      }
+    });
+  }
+
+  function refresh() {
+    setError("");
+    setNotice("");
+    loadData(token);
+  }
+
+  if (!token)
+    return (
+      <Login
+        onLogin={login}
+        busy={busy}
+        waking={waking}
+        error={error}
+        configError={CONFIG_ERROR}
+      />
+    );
 
   const nav = [
     { id: "overview", label: "Visão geral", icon: LayoutDashboard },
@@ -267,8 +445,16 @@ export default function App() {
     { id: "stock", label: "Estoque", icon: Boxes },
     { id: "requests", label: "Solicitações", icon: ClipboardList },
     { id: "purchases", label: "Compras", icon: Truck },
-    { id: "suppliers", label: "Fornecedores", icon: Building2 },
+    { id: "suppliers", label: "Fornecedores", icon: Factory },
   ];
+
+  const pill = {
+    idle: ["API não verificada", "idle"],
+    loading: ["Conectando à API…", "loading"],
+    ok: ["API conectada", "ok"],
+    partial: ["API parcialmente indisponível", "partial"],
+    error: ["API indisponível", "error"],
+  }[apiStatus];
 
   return (
     <div className="app-shell">
@@ -286,30 +472,58 @@ export default function App() {
             <h2>{nav.find((n) => n.id === section)?.label || "Visão geral"}</h2>
           </div>
           <div className="top-actions">
-            <span className="status-pill">
-              <span className="online-dot" /> API conectada
+            <span className={`status-pill status-${pill[1]}`} role="status">
+              <span className={`online-dot dot-${pill[1]}`} aria-hidden="true" />{" "}
+              {pill[0]}
             </span>
             <button
+              type="button"
               className="icon-button"
-              onClick={() => loadData(token)}
+              onClick={refresh}
+              disabled={loading}
               title="Atualizar dados"
+              aria-label="Atualizar dados"
             >
-              <RefreshCw size={17} />
+              <RefreshCw
+                size={17}
+                className={loading ? "spin" : ""}
+                aria-hidden="true"
+              />
             </button>
           </div>
         </header>
+        {CONFIG_ERROR && (
+          <div className="alert page-alert" role="alert">
+            <AlertTriangle size={16} aria-hidden="true" />
+            {CONFIG_ERROR}
+          </div>
+        )}
+        {loading && waking && (
+          <div className="notice page-alert" role="status">
+            <Loader2 size={16} className="spin" aria-hidden="true" />
+            Acordando o servidor… no primeiro acesso isso pode levar até um
+            minuto.
+          </div>
+        )}
         {error && !modal && (
-          <div className="alert page-alert">
-            <AlertTriangle size={16} />
-            {error}
+          <div className="alert page-alert" role="alert">
+            <AlertTriangle size={16} aria-hidden="true" />
+            <span>{error}</span>
+            <button type="button" className="retry-button" onClick={refresh}>
+              <RefreshCw size={13} aria-hidden="true" /> Tentar novamente
+            </button>
           </div>
         )}
         {notice && (
-          <div className="notice page-alert">
-            <Check size={16} />
+          <div className="notice page-alert" role="status">
+            <Check size={16} aria-hidden="true" />
             {notice}
-            <button onClick={() => setNotice("")} aria-label="Fechar">
-              <X size={14} />
+            <button
+              type="button"
+              onClick={() => setNotice("")}
+              aria-label="Fechar aviso"
+            >
+              <X size={14} aria-hidden="true" />
             </button>
           </div>
         )}
@@ -318,47 +532,76 @@ export default function App() {
             data={data}
             lowStock={lowStock}
             loading={loading}
-            onRefresh={() => loadData(token)}
+            onRefresh={refresh}
+            sectionErrors={sectionErrors}
           />
         )}
         {section === "works" && (
           <WorksSection
             data={data}
             workRows={workRows}
-            query={query}
-            setQuery={setQuery}
+            query={queries.works}
+            setQuery={(value) =>
+              setQueries((prev) => ({ ...prev, works: value }))
+            }
             openModal={openModal}
             openTeam={openTeam}
+            sectionError={sectionErrors.obras}
+            onRetry={refresh}
           />
         )}
         {section === "materials" && (
           <MaterialsSection
             data={data}
             rows={rows}
-            query={query}
-            setQuery={setQuery}
+            query={queries.materials}
+            setQuery={(value) =>
+              setQueries((prev) => ({ ...prev, materials: value }))
+            }
             openModal={openModal}
+            sectionError={sectionErrors.materiais}
+            onRetry={refresh}
           />
         )}
         {section === "stock" && (
-          <StockSection data={data} openModal={openModal} />
+          <StockSection
+            data={data}
+            openModal={openModal}
+            sectionError={sectionErrors.estoque}
+            onRetry={refresh}
+          />
         )}
         {section === "requests" && (
           <RequestsSection
             data={data}
             openModal={openModal}
             requestAction={requestAction}
+            pendingActions={pendingActions}
+            sectionError={sectionErrors.solicitacoes}
+            onRetry={refresh}
           />
         )}
         {section === "purchases" && (
-          <PurchasesSection data={data} openModal={openModal} submit={submit} />
+          <PurchasesSection
+            data={data}
+            openModal={openModal}
+            submit={submit}
+            pendingActions={pendingActions}
+            sectionError={sectionErrors.pedidos}
+            onRetry={refresh}
+          />
         )}
         {section === "suppliers" && (
-          <SuppliersSection data={data} openModal={openModal} />
+          <SuppliersSection
+            data={data}
+            openModal={openModal}
+            sectionError={sectionErrors.fornecedores}
+            onRetry={refresh}
+          />
         )}
         <footer>
           Construction Inventory <span>·</span> InNovaIdeia Assessoria em
-          Tecnologia <span>·</span> v1.2
+          Tecnologia <span>·</span> v{pkg.version}
         </footer>
       </main>
       <OperationModals
@@ -368,6 +611,7 @@ export default function App() {
         setForm={setForm}
         data={data}
         error={error}
+        setError={setError}
         saving={saving}
         submit={submit}
         team={team}
@@ -375,6 +619,7 @@ export default function App() {
         teamLoading={teamLoading}
         addTeamMember={addTeamMember}
         removeTeamMember={removeTeamMember}
+        pendingActions={pendingActions}
       />
     </div>
   );

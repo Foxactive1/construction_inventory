@@ -29,13 +29,13 @@ class SolicitacaoMaterial(Base):
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    obra_id: Mapped[int] = mapped_column(ForeignKey("obras.id"), nullable=False)
-    usuario_id: Mapped[int] = mapped_column(ForeignKey("usuarios.id"), nullable=False)
-    material_id: Mapped[int] = mapped_column(ForeignKey("materiais.id"), nullable=False)
+    obra_id: Mapped[int] = mapped_column(ForeignKey("obras.id", ondelete="RESTRICT"), nullable=False, index=True)
+    usuario_id: Mapped[int] = mapped_column(ForeignKey("usuarios.id", ondelete="RESTRICT"), nullable=False, index=True)
+    material_id: Mapped[int] = mapped_column(ForeignKey("materiais.id", ondelete="RESTRICT"), nullable=False, index=True)
     quantidade: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
     justificativa: Mapped[Optional[str]] = mapped_column(Text)
-    status: Mapped[StatusSolicitacao] = mapped_column(SAEnum(StatusSolicitacao, name="status_solicitacao"), default=StatusSolicitacao.PENDENTE)
-    aprovado_por: Mapped[Optional[int]] = mapped_column(ForeignKey("usuarios.id"), nullable=True)
+    status: Mapped[StatusSolicitacao] = mapped_column(SAEnum(StatusSolicitacao, name="status_solicitacao"), default=StatusSolicitacao.PENDENTE, nullable=False)
+    aprovado_por: Mapped[Optional[int]] = mapped_column(ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 

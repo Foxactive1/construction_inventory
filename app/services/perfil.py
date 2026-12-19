@@ -1,5 +1,6 @@
 # app/services/perfil.py
 from typing import List
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.models import Perfil
@@ -28,8 +29,11 @@ class PerfilService(BaseService[Perfil, PerfilCreate, PerfilUpdate]):
         return obj
 
     def create(self, data: PerfilCreate) -> Perfil:
-        """CORREÇÃO: Verifica duplicidade de nome."""
-        existente = self.db.query(Perfil).filter(Perfil.nome == data.nome).first()
+        existente = (
+            self.db.query(Perfil)
+            .filter(func.lower(Perfil.nome) == data.nome.strip().lower())
+            .first()
+        )
         if existente:
             raise DuplicateError(f"Perfil '{data.nome}' já existe.")
         return super().create(data)
@@ -38,9 +42,16 @@ class PerfilService(BaseService[Perfil, PerfilCreate, PerfilUpdate]):
         """CORREÇÃO: Verifica duplicidade se nome estiver sendo alterado."""
         update_data = data.model_dump(exclude_unset=True)
         if "nome" in update_data:
+            atual = self.get(id)
+            # Renaming the admin profile away would lock every admin out.
+            if atual.nome.strip().lower() in ("admin", "administrador") and \
+                    update_data["nome"].strip().lower() not in ("admin", "administrador"):
+                raise ValidationError(
+                    "Não é permitido renomear o perfil de administrador."
+                )
             existente = (
                 self.db.query(Perfil)
-                .filter(Perfil.nome == update_data["nome"], Perfil.id != id)
+                .filter(func.lower(Perfil.nome) == update_data["nome"].strip().lower(), Perfil.id != id)
                 .first()
             )
             if existente:
@@ -67,8 +78,9 @@ class PerfilService(BaseService[Perfil, PerfilCreate, PerfilUpdate]):
                 f"Existem {len(perfil.usuarios)} usuário(s) associado(s)."
             )
         
-        # Usa soft delete do BaseService
-        super().delete(id)
+        # Perfil has no `ativo`: with no users attached the row is
+        # removed for real (FK RESTRICT is the backstop).
+        self.hard_delete(id)
 
     def list_all(self) -> List[Perfil]:
         """

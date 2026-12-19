@@ -28,7 +28,7 @@ O repositório contém uma API REST em FastAPI e um painel administrativo web em
 python -m venv .venv
 # Windows: .venv\\Scripts\\activate
 # Linux/macOS: source .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements.txt  # testes: pip install -r requirements-dev.txt
 cp .env.example .env
 ```
 
@@ -48,7 +48,7 @@ Em desenvolvimento, a inicialização mantém a criação de tabelas existente. 
 alembic upgrade head
 ```
 
-A migração baseline usa criação idempotente de tabelas ausentes e não remove tabelas ou registros existentes. Ela não altera colunas preexistentes; alterações futuras devem ser entregues em migrações incrementais revisadas.
+A migração baseline usa criação idempotente de tabelas ausentes e não remove tabelas ou registros existentes. A `0002_backend_hardening` é introspectiva/idempotente (FK `ondelete`, checks de negócio, uniques, índices, `ativo` em categorias/unidades, status NOT NULL): em banco novo ela confirma o schema-alvo; em banco existente aplica as alterações (SQLite via batch recreate, PostgreSQL via ALTER). Se dados existentes violarem um check/unique novo, ela falha e reverte — corrija os dados e rode de novo.
 
 ### Seed e administrador inicial
 
@@ -97,12 +97,17 @@ O frontend oferece indicadores e fluxos operacionais para cadastro de materiais,
 
 ## Segurança e perfis
 
-- `usuario`: consulta e gestão das próprias solicitações.
-- `operador` / `almoxarife`: operações de materiais, movimentações e atendimento.
-- `gestor` / `gerente`: aprovação e gestão de processos de obra.
-- `admin` / `administrador`: administração de usuários, perfis e configurações críticas.
+- `visitante`: leitura básica das obras onde é membro, sem custos nem emails.
+- `usuario`: próprias solicitações; estoque/fornecedores/materiais com custos e contatos mascarados.
+- `operador` / `almoxarife`: operações de materiais, movimentações e atendimento, com custos e contatos.
+- `gestor` / `gerente`: aprovação e gestão de processos de obra. Gerenciar equipe/responsável exige ser gestor **daquela obra** (papel `gestor` ou responsável) ou admin.
+- `admin` / `administrador`: administração de usuários, perfis e configurações críticas (os dois nomes são equivalentes em todo o sistema).
 
-Perfis desconhecidos ou ausentes são negados por padrão. Em produção, configure `SECRET_KEY` com pelo menos 32 caracteres e `CORS_ORIGINS` com os domínios exatos do frontend.
+Perfis desconhecidos ou ausentes são negados por padrão. O papel na obra (`obras_usuarios.papel`) limita o nível efetivo dentro dela: um almoxarife convidado como `visitante` só observa.
+
+**Configuração fail-closed:** `ENVIRONMENT` inválido impede a subida; produção exige `DATABASE_URL` PostgreSQL explícita (sem SQLite efêmero), `SECRET_KEY` forte, `CORS_ORIGINS` explícito sem `*`, algoritmo JWT HS256/384/512 e TTL de token entre 1 e 1440 minutos. `/docs`, `/redoc` e `/openapi.json` ficam desligados em produção e as respostas levam headers de segurança (HSTS em produção, `nosniff`, `frame-ancestors 'none'`, `Referrer-Policy`). Login tem rate limit por (IP, email): 10 falhas em 5 minutos retornam 429 (`LOGIN_MAX_FAILURES`/`LOGIN_WINDOW_SECONDS`). Senhas novas exigem 12–128 caracteres com maiúscula, minúscula, número e especial; hashes PBKDF2-SHA256 usam 600 mil iterações (OWASP). Admin não inativa/rebaixa a si mesmo nem o último admin ativo.
+
+**Estoque:** entrada manual exige `valor_unitario > 0` (não dilui o custo médio); `Material.custo_medio` é derivado das movimentações. Transferência é um único pedido `transferencia_saida` com `obra_destino_id`, gravando as duas pernas atomicamente pelo custo médio da origem. Material inativo e obra paralisada/concluída bloqueiam movimentação, solicitação e contagem.
 
 **Isolamento por obra:** admin acessa todas as obras; qualquer outro usuário só acessa obras onde é membro da equipe (`obras_usuarios`) ou responsável designado. Isso vale para obras, estoque, movimentações, solicitações, pedidos vinculados a obra e inventário — listagens são filtradas e acesso direto a obra alheia retorna 403. Pedidos centrais sem obra continuam visíveis ao criador e ao admin; catálogos globais (materiais, fornecedores) não são isolados. Ao ativar em base existente, vincule cada usuário às suas obras antes, senão ele perde o acesso operacional (o admin mantém acesso total para fazer os vínculos). Quem cria uma obra entra automaticamente na equipe dela.
 

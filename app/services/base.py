@@ -70,20 +70,15 @@ class BaseService(Generic[ModelType, CreateSchemaType, UpdateSchemaType]):
             raise NotFoundError(f"{self.model.__name__} com ID {id} não encontrado.")
         return obj
 
-    def get_all(self, skip: int = 0, limit: int = 100) -> List[ModelType]:
-        if skip < 0:
-            skip = 0
-        if limit < 1:
-            limit = 1
-        if limit > 1000:
-            limit = 1000
-        return (
-            self.db.query(self.model)
-            .order_by(self.model.id.desc())
-            .offset(skip)
-            .limit(limit)
-            .all()
-        )
+    def get_all(self, skip: int = 0, limit: int = 100, options=()) -> List[ModelType]:
+        # Clamp pagination everywhere (pacote 3, item 13) and allow
+        # eager-loading options to avoid N+1 on list endpoints.
+        skip = max(int(skip), 0)
+        limit = min(max(int(limit), 1), 1000)
+        query = self.db.query(self.model)
+        if options:
+            query = query.options(*options)
+        return query.order_by(self.model.id.desc()).offset(skip).limit(limit).all()
 
     def create(self, data: CreateSchemaType) -> ModelType:
         obj = self.model(**data.model_dump())
@@ -162,6 +157,11 @@ class BaseService(Generic[ModelType, CreateSchemaType, UpdateSchemaType]):
             self._auditar("EXCLUIR", obj, dados_antes=dados_antes, dados_depois={})
             self.db.commit()
             logger.warning(f"{self.model.__name__} {id} REMOVIDO FISICAMENTE (hard delete)")
+        except IntegrityError:
+            self.db.rollback()
+            raise DuplicateError(
+                f"{self.model.__name__} possui registros vinculados e não pode ser excluído."
+            )
         except SQLAlchemyError as e:
             self.db.rollback()
             logger.error(f"Erro ao remover {self.model.__name__} {id}: {e}")

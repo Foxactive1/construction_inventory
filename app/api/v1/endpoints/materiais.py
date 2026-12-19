@@ -4,7 +4,11 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 import logging
 
-from app.api.deps import get_db, get_current_active_user, require_almoxarife_or_above
+from sqlalchemy.orm import selectinload
+
+from app.api.deps import clamp_pagination, get_db, get_current_active_user, require_almoxarife_or_above
+from app.core.roles import OPERADOR_LEVEL, role_level
+from app.models import CategoriaMaterial, Material, UnidadeMedida
 from app.schemas import (
     MaterialCreate, MaterialUpdate, MaterialResponse,
     CategoriaMaterialCreate, CategoriaMaterialUpdate, CategoriaMaterialResponse,
@@ -15,9 +19,15 @@ from app.services import (
     CategoriaMaterialService,
     UnidadeMedidaService
 )
-from app.services.exceptions import NotFoundError, DuplicateError
+from app.services.exceptions import NotFoundError, DuplicateError, ValidationError
 
 logger = logging.getLogger("materiais")
+
+
+def _material_sem_custo(material):
+    dados = MaterialResponse.model_validate(material).model_dump()
+    dados["custo_medio"] = None
+    return dados
 
 router = APIRouter()
 
@@ -28,12 +38,16 @@ router = APIRouter()
 def list_categorias(
     skip: int = 0,
     limit: int = 100,
+    ativos: bool = True,
     db: Session = Depends(get_db),
     current_user = Depends(get_current_active_user),
 ):
-    """Lista categorias de material."""
-    service = CategoriaMaterialService(db)
-    return service.get_all(skip=skip, limit=limit)
+    """Lista categorias (ativas por padrão; soft delete via ativo)."""
+    skip, limit = clamp_pagination(skip, limit)
+    query = db.query(CategoriaMaterial)
+    if ativos:
+        query = query.filter(CategoriaMaterial.ativo.is_(True))
+    return query.order_by(CategoriaMaterial.id.desc()).offset(skip).limit(limit).all()
 
 @router.post("/categorias", response_model=CategoriaMaterialResponse, status_code=status.HTTP_201_CREATED)
 def create_categoria(
@@ -90,12 +104,16 @@ def delete_categoria(
 def list_unidades(
     skip: int = 0,
     limit: int = 100,
+    ativos: bool = True,
     db: Session = Depends(get_db),
     current_user = Depends(get_current_active_user),
 ):
-    """Lista unidades de medida."""
-    service = UnidadeMedidaService(db)
-    return service.get_all(skip=skip, limit=limit)
+    """Lista unidades de medida (ativas por padrão)."""
+    skip, limit = clamp_pagination(skip, limit)
+    query = db.query(UnidadeMedida)
+    if ativos:
+        query = query.filter(UnidadeMedida.ativo.is_(True))
+    return query.order_by(UnidadeMedida.id.desc()).offset(skip).limit(limit).all()
 
 @router.post("/unidades", response_model=UnidadeMedidaResponse, status_code=status.HTTP_201_CREATED)
 def create_unidade(
@@ -155,9 +173,15 @@ def list_materiais(
     db: Session = Depends(get_db),
     current_user = Depends(get_current_active_user),
 ):
-    """Lista materiais."""
+    """Lista materiais; custo_medio só para operador+ (item 4)."""
     service = MaterialService(db)
-    return service.get_all(skip=skip, limit=limit)
+    materiais = service.get_all(
+        skip=skip, limit=limit,
+        options=(selectinload(Material.categoria), selectinload(Material.unidade)),
+    )
+    if role_level(current_user) >= OPERADOR_LEVEL:
+        return materiais
+    return [_material_sem_custo(m) for m in materiais]
 
 @router.get("/{material_id}", response_model=MaterialResponse)
 def get_material(
@@ -168,9 +192,12 @@ def get_material(
     """Obtém um material por ID."""
     service = MaterialService(db)
     try:
-        return service.get(material_id)
+        material = service.get(material_id)
     except NotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e))
+    if role_level(current_user) >= OPERADOR_LEVEL:
+        return material
+    return _material_sem_custo(material)
 
 @router.post("/", response_model=MaterialResponse, status_code=status.HTTP_201_CREATED)
 def create_material(
@@ -186,6 +213,8 @@ def create_material(
         return material
     except (NotFoundError, DuplicateError) as e:
         raise HTTPException(status_code=400, detail=str(e))
+    except ValidationError as e:
+        raise HTTPException(status_code=422, detail=str(e))
 
 @router.put("/{material_id}", response_model=MaterialResponse)
 def update_material(
@@ -204,6 +233,8 @@ def update_material(
         raise HTTPException(status_code=404, detail=str(e))
     except DuplicateError as e:
         raise HTTPException(status_code=409, detail=str(e))
+    except ValidationError as e:
+        raise HTTPException(status_code=422, detail=str(e))
 
 @router.delete("/{material_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_material(
