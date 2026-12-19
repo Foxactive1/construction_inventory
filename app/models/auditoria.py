@@ -20,7 +20,7 @@ class Auditoria(Base):
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    usuario_id: Mapped[Optional[int]] = mapped_column(ForeignKey("usuarios.id"), nullable=True)
+    usuario_id: Mapped[Optional[int]] = mapped_column(ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True, index=True)
     acao: Mapped[str] = mapped_column(String(100), nullable=False)
     entidade: Mapped[str] = mapped_column(String(100), nullable=False)
     entidade_id: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
