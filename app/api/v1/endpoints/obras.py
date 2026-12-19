@@ -14,6 +14,7 @@ from app.api.deps import (
 from app.schemas import ObraCreate, ObraUpdate, ObraResponse, ObraUsuarioCreate, ObraUsuarioResponse
 from app.services import ObraService
 from app.models import Obra, ObraUsuario, Usuario
+from app.services.auditoria import registrar_auditoria
 from app.services.exceptions import NotFoundError, DuplicateError
 
 router = APIRouter()
@@ -144,6 +145,13 @@ def add_obra_usuario(
     membership = ObraUsuario(obra_id=obra_id, usuario_id=data.usuario_id, papel=data.papel)
     db.add(membership)
     try:
+        db.flush()
+        registrar_auditoria(
+            db, entidade="ObraUsuario", entidade_id=membership.id,
+            acao="CRIAR", usuario_id=current_user.id,
+            dados_depois={"obra_id": obra_id, "usuario_id": data.usuario_id,
+                          "papel": data.papel},
+        )
         db.commit()
         db.refresh(membership)
     except IntegrityError:
@@ -173,6 +181,12 @@ def remove_obra_usuario(
     ).first()
     if not membership:
         raise HTTPException(status_code=404, detail="Vínculo não encontrado.")
+    registrar_auditoria(
+        db, entidade="ObraUsuario", entidade_id=membership.id,
+        acao="EXCLUIR", usuario_id=current_user.id,
+        dados_antes={"obra_id": obra_id, "usuario_id": usuario_id,
+                     "papel": membership.papel},
+    )
     db.delete(membership)
     db.commit()
     return None

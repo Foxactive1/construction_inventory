@@ -9,6 +9,7 @@ from app.models import (
     TipoMovimentacao,
 )
 from app.schemas import PedidoCompraCreate, PedidoCompraUpdate, MovimentacaoEstoqueCreate
+from app.services.auditoria import registrar_auditoria, snapshot
 from app.services.base import BaseService
 from app.services.estoque import EstoqueService
 from app.services.exceptions import (
@@ -61,6 +62,11 @@ class PedidoCompraService(BaseService[PedidoCompra, PedidoCompraCreate, PedidoCo
                     valor_unitario=item_data.valor_unitario,
                     quantidade_recebida=Decimal("0"),
                 ))
+            registrar_auditoria(
+                self.db, entidade="PedidoCompra", entidade_id=pedido.id,
+                acao="CRIAR", usuario_id=data.usuario_id,
+                dados_depois=snapshot(pedido),
+            )
             self.db.commit()
             self.db.refresh(pedido)
             return pedido
@@ -92,6 +98,7 @@ class PedidoCompraService(BaseService[PedidoCompra, PedidoCompraCreate, PedidoCo
         # Lock + refresh before the status check so a concurrent
         # cancelar/receber cannot both pass on a stale status.
         pedido = self.get_for_update(pedido_id)
+        status_anterior = pedido.status
         self.db.expire(pedido, ["itens"])
         if novo_status == StatusPedidoCompra.ENVIADO and pedido.status == StatusPedidoCompra.RASCUNHO:
             pedido.status = StatusPedidoCompra.ENVIADO
@@ -103,6 +110,12 @@ class PedidoCompraService(BaseService[PedidoCompra, PedidoCompraCreate, PedidoCo
             raise InvalidStatusTransitionError(
                 "A transição solicitada não é permitida. Recebimento parcial/total é automático."
             )
+        registrar_auditoria(
+            self.db, entidade="PedidoCompra", entidade_id=pedido.id,
+            acao="ALTERAR_STATUS", usuario_id=usuario_id,
+            dados_antes={"status": status_anterior.value},
+            dados_depois={"status": pedido.status.value},
+        )
         self.db.commit()
         self.db.refresh(pedido)
         logger.info("Pedido %s alterado para %s por usuário %s", pedido_id, novo_status.value, usuario_id)
@@ -163,6 +176,15 @@ class PedidoCompraService(BaseService[PedidoCompra, PedidoCompraCreate, PedidoCo
                 pedido.status = StatusPedidoCompra.RECEBIDO_TOTAL
             else:
                 pedido.status = StatusPedidoCompra.RECEBIDO_PARCIAL
+            registrar_auditoria(
+                self.db, entidade="PedidoCompra", entidade_id=pedido.id,
+                acao="RECEBER_ITEM", usuario_id=usuario_id,
+                dados_depois={
+                    "item_id": item.id,
+                    "quantidade_recebida": str(quantidade_recebida),
+                    "status": pedido.status.value,
+                },
+            )
             self.db.commit()
             self.db.refresh(item)
             logger.info(

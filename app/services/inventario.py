@@ -17,6 +17,7 @@ from app.schemas import (
     ContagemInventarioUpdate,
     MovimentacaoEstoqueCreate,
 )
+from app.services.auditoria import registrar_auditoria, snapshot
 from app.services.base import BaseService
 from app.services.exceptions import NotFoundError, InvalidStatusTransitionError, ValidationError
 from app.services.estoque import EstoqueService
@@ -62,6 +63,11 @@ class ContagemInventarioService(BaseService[ContagemInventario, ContagemInventar
                     )
                 )
 
+            registrar_auditoria(
+                self.db, entidade="ContagemInventario", entidade_id=contagem.id,
+                acao="CRIAR", usuario_id=data.usuario_id,
+                dados_depois=snapshot(contagem),
+            )
             self.db.commit()
         except Exception:
             self.db.rollback()
@@ -106,8 +112,15 @@ class ContagemInventarioService(BaseService[ContagemInventario, ContagemInventar
         if not contagem.itens:
             raise ValidationError("Não é possível finalizar uma contagem sem itens.")
 
+        status_anterior = contagem.status
         contagem.status = StatusContagem.FINALIZADA
         contagem.data_fim = datetime.now(timezone.utc)
+        registrar_auditoria(
+            self.db, entidade="ContagemInventario", entidade_id=contagem.id,
+            acao="FINALIZAR", usuario_id=contagem.usuario_id,
+            dados_antes={"status": status_anterior.value},
+            dados_depois={"status": contagem.status.value},
+        )
         self.db.commit()
         self.db.refresh(contagem)
         logger.info(f"Contagem {contagem_id} finalizada.")
@@ -166,6 +179,12 @@ class ContagemInventarioService(BaseService[ContagemInventario, ContagemInventar
             contagem.status = StatusContagem.APROVADA
             if aprovador_id and hasattr(contagem, "aprovado_por"):
                 contagem.aprovado_por = aprovador_id
+            registrar_auditoria(
+                self.db, entidade="ContagemInventario", entidade_id=contagem.id,
+                acao="APROVAR", usuario_id=aprovador_id or contagem.usuario_id,
+                dados_antes={"status": StatusContagem.FINALIZADA.value},
+                dados_depois={"status": contagem.status.value},
+            )
             self.db.commit()
         except Exception as e:
             self.db.rollback()
@@ -179,6 +198,7 @@ class ContagemInventarioService(BaseService[ContagemInventario, ContagemInventar
 
     def cancelar(self, contagem_id: int, usuario_id: int = None) -> ContagemInventario:
         contagem = self.get_for_update(contagem_id)
+        status_anterior = contagem.status
         if contagem.status in [StatusContagem.APROVADA, StatusContagem.CANCELADA]:
             raise InvalidStatusTransitionError("Contagem já aprovada ou cancelada não pode ser alterada.")
 
@@ -186,6 +206,12 @@ class ContagemInventarioService(BaseService[ContagemInventario, ContagemInventar
         if usuario_id and hasattr(contagem, "cancelado_por"):
             contagem.cancelado_por = usuario_id
 
+        registrar_auditoria(
+            self.db, entidade="ContagemInventario", entidade_id=contagem.id,
+            acao="CANCELAR", usuario_id=usuario_id or contagem.usuario_id,
+            dados_antes={"status": status_anterior.value},
+            dados_depois={"status": contagem.status.value},
+        )
         self.db.commit()
         self.db.refresh(contagem)
         logger.info(f"Contagem {contagem_id} cancelada por usuário {usuario_id}.")
