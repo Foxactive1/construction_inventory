@@ -22,8 +22,12 @@ def normalize_database_url(url: str) -> str:
         value = value[5:].strip()
     if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
         value = value[1:-1].strip()
-    if value.startswith("postgres://"):
-        value = "postgresql://" + value[len("postgres://"):]
+    # SQLAlchemy 2.1 defaults postgresql:// to the psycopg (v3) driver;
+    # this project ships psycopg2-binary, so name the driver explicitly.
+    for scheme in ("postgres://", "postgresql://"):
+        if value.startswith(scheme):
+            value = "postgresql+psycopg2://" + value[len(scheme):]
+            break
     return value
 
 
