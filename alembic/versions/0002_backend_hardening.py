@@ -202,12 +202,15 @@ def _backfill_timestamps(bind, inspector):
 
 
 def _backfill_status(bind, inspector):
+    # SQLAlchemy Enum without values_callable stores member NAMES as
+    # PostgreSQL enum labels (ATIVA), while SQLite stores values (ativa).
+    postgres = bind.dialect.name == "postgresql"
     tables = _tables(inspector)
     for table, (column, default) in STATUS_NOT_NULL.items():
         if table in tables:
             bind.execute(
                 sa.text(f"UPDATE {table} SET {column} = :default WHERE {column} IS NULL"),
-                {"default": default},
+                {"default": default.upper() if postgres else default},
             )
 
 
