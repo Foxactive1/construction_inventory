@@ -5,6 +5,7 @@ import {
   isPositive2Decimals,
   isValidCnpj,
   isValidPassword,
+  passwordProblem,
   isValidStockRange,
   maskCnpj,
   maskPhone,
@@ -47,9 +48,15 @@ test("stock range: max 0 = no ceiling, otherwise max >= min", () => {
   assert.equal(isValidStockRange(-1, 0), false);
 });
 
-test("password minimum is 12 and email is normalized", () => {
-  assert.equal(isValidPassword("12345678901"), false);
-  assert.equal(isValidPassword("123456789012"), true);
+test("password mirrors backend rules and email is normalized", () => {
+  assert.equal(isValidPassword("Abcdef1!ghij"), true);
+  assert.equal(isValidPassword("Abc1!ghij"), false); // < 12
+  assert.equal(isValidPassword("123456789012"), false); // no letters/special
+  assert.equal(isValidPassword("abcdefghijkl"), false); // no upper/digit/special
+  assert.equal(isValidPassword("Abcdefghijkl"), false); // no digit/special
+  assert.equal(isValidPassword("Abcdefghijk1"), false); // no special
+  assert.match(passwordProblem("curta"), /mínimo 12/);
+  assert.equal(passwordProblem("Abcdef1!ghij"), "");
   assert.equal(normalizeEmail("  Foo@Bar.COM "), "foo@bar.com");
 });
 

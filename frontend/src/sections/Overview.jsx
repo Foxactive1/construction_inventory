@@ -24,6 +24,7 @@ const SECTION_LABELS = {
   unidades: "Unidades",
   fornecedores: "Fornecedores",
   usuarios: "Usuários",
+  perfis: "Perfis",
 };
 
 export function OverviewSection({
