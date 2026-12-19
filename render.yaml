@@ -1,0 +1,63 @@
+# Blueprint do Render — Construction Inventory
+#
+# Banco: Neon (externo). Nenhum banco é criado no Render; a connection
+# string do Neon é informada manualmente no painel na criação do Blueprint
+# (variável DATABASE_URL com sync: false) e nunca entra no repositório.
+#
+# No Neon, copie a connection string "Pooled connection" (host com
+# "-pooler"), que já inclui ?sslmode=require. Exemplo de formato:
+#   postgresql://<usuario>:<senha>@<host>-pooler.<regiao>.aws.neon.tech/<banco>?sslmode=require
+#
+# Se os nomes dos serviços já estiverem em uso e o Render acrescentar um
+# sufixo às URLs, ajuste CORS_ORIGINS, BASE_URL e VITE_API_BASE_URL para
+# as URLs reais e faça um novo deploy.
+
+services:
+  # ------------------------------------------------------------------ API
+  - type: web
+    name: construction-inventory-api
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.7
+      - key: ENVIRONMENT
+        value: production
+      - key: LOG_LEVEL
+        value: INFO
+      # Gerada pelo Render na criação do Blueprint (rotação da chave antiga).
+      - key: SECRET_KEY
+        generateValue: true
+      # Connection string pooled do Neon — colar no painel, nunca no Git.
+      - key: DATABASE_URL
+        sync: false
+      - key: CORS_ORIGINS
+        value: https://construction-inventory.onrender.com
+      - key: BASE_URL
+        value: https://construction-inventory-api.onrender.com
+      - key: ACCESS_TOKEN_EXPIRE_MINUTES
+        value: "60"
+      # Seed inicial do admin (rodar `python seed.py` uma vez via Shell).
+      # Depois do primeiro acesso, apague SEED_ADMIN_PASSWORD no painel.
+      - key: SEED_ADMIN_EMAIL
+        sync: false
+      - key: SEED_ADMIN_PASSWORD
+        sync: false
+
+  # ------------------------------------------------------------- Frontend
+  - type: web
+    name: construction-inventory
+    runtime: static
+    buildCommand: cd frontend && npm ci && npm run build
+    staticPublishPath: ./frontend/dist
+    envVars:
+      # Entra no build do Vite: mudar exige novo deploy do frontend.
+      - key: VITE_API_BASE_URL
+        value: https://construction-inventory-api.onrender.com/api/v1
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
