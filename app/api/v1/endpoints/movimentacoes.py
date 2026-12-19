@@ -4,7 +4,13 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_db, require_almoxarife_or_above, require_obra_access
+from app.api.deps import (
+    get_db,
+    require_almoxarife_or_above,
+    require_obra_access,
+    require_obra_level,
+)
+from app.core.roles import OPERADOR_LEVEL
 from app.schemas import MovimentacaoEstoqueCreate, MovimentacaoEstoqueResponse
 from app.services import EstoqueService
 from app.services.exceptions import (
@@ -29,6 +35,10 @@ def create_movimentacao(
 ):
     """Registra uma movimentação no razão de estoque."""
     require_obra_access(db, current_user, data.obra_id)
+    require_obra_level(db, current_user, data.obra_id, OPERADOR_LEVEL)
+    if data.obra_destino_id is not None:
+        require_obra_access(db, current_user, data.obra_destino_id)
+        require_obra_level(db, current_user, data.obra_destino_id, OPERADOR_LEVEL)
     service = EstoqueService(db)
     try:
         return service.movimentar(data, current_user.id)

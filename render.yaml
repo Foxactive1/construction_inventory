@@ -8,14 +8,14 @@
 # "-pooler"), que já inclui ?sslmode=require. Exemplo de formato:
 #   postgresql://<usuario>:<senha>@<host>-pooler.<regiao>.aws.neon.tech/<banco>?sslmode=require
 #
-# Frontend: Vercel (https://construction-inventory.vercel.app), fora do
-# Render. No projeto da Vercel, configure a variável de ambiente
-#   VITE_API_BASE_URL=https://<url-da-api-no-render>/api/v1
+# Frontend: Vercel, fora do Render. O domínio real de produção do
+# frontend ainda NÃO foi confirmado no painel da Vercel — por isso
+# CORS_ORIGINS é sync: false (preencher no painel com a origem real,
+# nunca com um domínio parecido de terceiro). No projeto da Vercel,
+# configure a variável de ambiente
+#   VITE_API_BASE_URL=https://construction-inventory-ztq5.onrender.com/api/v1
 # (entra no build do Vite: mudar exige novo deploy na Vercel) e mantenha
 # apenas um projeto Vercel ligado ao repositório.
-#
-# Se o nome do serviço da API já estiver em uso e o Render acrescentar um
-# sufixo à URL, ajuste BASE_URL e o VITE_API_BASE_URL da Vercel.
 
 services:
   # ------------------------------------------------------------------ API
@@ -39,10 +39,12 @@ services:
       # Connection string pooled do Neon — colar no painel, nunca no Git.
       - key: DATABASE_URL
         sync: false
+      # Origem real do frontend na Vercel — preencher no painel.
+      # Produção falha ao subir sem CORS_ORIGINS explícito (fail-closed).
       - key: CORS_ORIGINS
-        value: https://construction-inventory.vercel.app
+        sync: false
       - key: BASE_URL
-        value: https://construction-inventory-api.onrender.com
+        value: https://construction-inventory-ztq5.onrender.com
       - key: ACCESS_TOKEN_EXPIRE_MINUTES
         value: "60"
       # Bootstrap do admin no startup (o plano Free não tem Shell):

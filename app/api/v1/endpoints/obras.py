@@ -6,16 +6,21 @@ from sqlalchemy.exc import IntegrityError
 
 from app.api.deps import (
     accessible_obra_ids,
+    clamp_pagination,
     get_db,
     get_current_active_user,
+    is_admin,
+    obra_effective_level,
     require_gerente_or_above,
     require_obra_access,
+    require_obra_gestor,
 )
+from app.core.roles import OPERADOR_LEVEL, papel_level
 from app.schemas import ObraCreate, ObraUpdate, ObraResponse, ObraUsuarioCreate, ObraUsuarioResponse
 from app.services import ObraService
 from app.models import Obra, ObraUsuario, Usuario
 from app.services.auditoria import registrar_auditoria
-from app.services.exceptions import NotFoundError, DuplicateError
+from app.services.exceptions import NotFoundError, DuplicateError, ValidationError
 
 router = APIRouter()
 
@@ -30,12 +35,8 @@ def list_obras(
     query = db.query(Obra)
     if allowed is not None:
         query = query.filter(Obra.id.in_(allowed))
-    return (
-        query.order_by(Obra.id.desc())
-        .offset(max(skip, 0))
-        .limit(min(max(limit, 1), 1000))
-        .all()
-    )
+    skip, limit = clamp_pagination(skip, limit)
+    return query.order_by(Obra.id.desc()).offset(skip).limit(limit).all()
 
 @router.get("/{obra_id}", response_model=ObraResponse)
 def get_obra(
@@ -58,12 +59,8 @@ def create_obra(
 ):
     service = ObraService(db)
     try:
-        obra = service.create(data)
-        # Creator keeps access to the obra they just created.
-        db.add(ObraUsuario(obra_id=obra.id, usuario_id=current_user.id, papel="gestor"))
-        db.commit()
-        db.refresh(obra)
-        return obra
+        # Atomic: obra + creator-as-gestor membership, one commit.
+        return service.create(data, criador_id=current_user.id)
     except (NotFoundError, DuplicateError) as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -75,6 +72,9 @@ def update_obra(
     current_user = Depends(require_gerente_or_above),
 ):
     require_obra_access(db, current_user, obra_id)
+    if "responsavel_id" in data.model_fields_set:
+        # Changing the responsavel is team management (item 5).
+        require_obra_gestor(db, current_user, obra_id)
     service = ObraService(db)
     try:
         return service.update(obra_id, data)
@@ -90,7 +90,13 @@ def delete_obra(
     current_user = Depends(require_gerente_or_above),
 ):
     require_obra_access(db, current_user, obra_id)
-    raise HTTPException(status_code=409, detail="Este registro deve ser encerrado ou inativado pelo fluxo operacional para preservar o histórico.")
+    require_obra_gestor(db, current_user, obra_id)
+    try:
+        ObraService(db).delete(obra_id)
+    except NotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except (ValidationError, DuplicateError) as e:
+        raise HTTPException(status_code=409, detail=str(e))
 
 @router.get("/{obra_id}/usuarios", response_model=List[ObraUsuarioResponse])
 def list_obra_usuarios(
@@ -109,6 +115,8 @@ def list_obra_usuarios(
         .order_by(Usuario.nome.asc())
         .all()
     )
+    # Emails are sensitive: only operador+ effective level sees them.
+    ve_emails = obra_effective_level(db, current_user, obra_id) >= OPERADOR_LEVEL
     return [
         {
             "id": membership.id,
@@ -116,7 +124,7 @@ def list_obra_usuarios(
             "usuario_id": membership.usuario_id,
             "papel": membership.papel,
             "usuario_nome": user.nome,
-            "usuario_email": user.email,
+            "usuario_email": user.email if ve_emails else "",
         }
         for membership, user in rows
     ]
@@ -130,6 +138,7 @@ def add_obra_usuario(
     current_user = Depends(require_gerente_or_above),
 ):
     require_obra_access(db, current_user, obra_id)
+    require_obra_gestor(db, current_user, obra_id)
     obra = db.query(Obra).filter(Obra.id == obra_id).first()
     if not obra:
         raise HTTPException(status_code=404, detail="Obra não encontrada.")
@@ -175,12 +184,25 @@ def remove_obra_usuario(
     current_user = Depends(require_gerente_or_above),
 ):
     require_obra_access(db, current_user, obra_id)
+    require_obra_gestor(db, current_user, obra_id)
     membership = db.query(ObraUsuario).filter(
         ObraUsuario.obra_id == obra_id,
         ObraUsuario.usuario_id == usuario_id,
     ).first()
     if not membership:
         raise HTTPException(status_code=404, detail="Vínculo não encontrado.")
+    if (papel_level(membership.papel) or 0) >= 3 and not is_admin(current_user):
+        gestores = [
+            m for m in db.query(ObraUsuario).filter(ObraUsuario.obra_id == obra_id).all()
+            if (papel_level(m.papel) or 0) >= 3
+        ]
+        obra = db.query(Obra).filter(Obra.id == obra_id).first()
+        responsavel_gestor = obra is not None and obra.responsavel_id not in (None, usuario_id)
+        if len(gestores) <= 1 and not responsavel_gestor:
+            raise HTTPException(
+                status_code=409,
+                detail="Não é possível remover o último gestor da obra.",
+            )
     registrar_auditoria(
         db, entidade="ObraUsuario", entidade_id=membership.id,
         acao="EXCLUIR", usuario_id=current_user.id,

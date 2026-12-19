@@ -1,6 +1,9 @@
 # app/services/material.py
 import re
-from sqlalchemy.orm import Session
+from decimal import Decimal
+
+from sqlalchemy import func
+from sqlalchemy.orm import Session, selectinload
 from app.models import (
     CategoriaMaterial, UnidadeMedida, Material, Fornecedor
 )
@@ -27,7 +30,11 @@ class CategoriaMaterialService(BaseService[CategoriaMaterial, CategoriaMaterialC
 
     def create(self, data: CategoriaMaterialCreate) -> CategoriaMaterial:
         """CORREÇÃO: Verifica duplicidade de nome antes de criar."""
-        existente = self.db.query(CategoriaMaterial).filter(CategoriaMaterial.nome == data.nome).first()
+        existente = (
+            self.db.query(CategoriaMaterial)
+            .filter(func.lower(CategoriaMaterial.nome) == data.nome.strip().lower())
+            .first()
+        )
         if existente:
             raise DuplicateError(f"Categoria '{data.nome}' já existe.")
         return super().create(data)
@@ -38,7 +45,7 @@ class CategoriaMaterialService(BaseService[CategoriaMaterial, CategoriaMaterialC
         if "nome" in update_data:
             existente = (
                 self.db.query(CategoriaMaterial)
-                .filter(CategoriaMaterial.nome == update_data["nome"], CategoriaMaterial.id != id)
+                .filter(func.lower(CategoriaMaterial.nome) == update_data["nome"].strip().lower(), CategoriaMaterial.id != id)
                 .first()
             )
             if existente:
@@ -59,7 +66,11 @@ class UnidadeMedidaService(BaseService[UnidadeMedida, UnidadeMedidaCreate, Unida
 
     def create(self, data: UnidadeMedidaCreate) -> UnidadeMedida:
         """CORREÇÃO: Verifica duplicidade de sigla antes de criar."""
-        existente = self.db.query(UnidadeMedida).filter(UnidadeMedida.sigla == data.sigla).first()
+        existente = (
+            self.db.query(UnidadeMedida)
+            .filter(func.lower(UnidadeMedida.sigla) == data.sigla.strip().lower())
+            .first()
+        )
         if existente:
             raise DuplicateError(f"Unidade com sigla '{data.sigla}' já existe.")
         return super().create(data)
@@ -70,7 +81,7 @@ class UnidadeMedidaService(BaseService[UnidadeMedida, UnidadeMedidaCreate, Unida
         if "sigla" in update_data:
             existente = (
                 self.db.query(UnidadeMedida)
-                .filter(UnidadeMedida.sigla == update_data["sigla"], UnidadeMedida.id != id)
+                .filter(func.lower(UnidadeMedida.sigla) == update_data["sigla"].strip().lower(), UnidadeMedida.id != id)
                 .first()
             )
             if existente:
@@ -84,8 +95,9 @@ class MaterialService(BaseService[Material, MaterialCreate, MaterialUpdate]):
         super().__init__(Material, db)
 
     def create(self, data: MaterialCreate) -> Material:
-        """CORREÇÃO: Verifica duplicidade de código antes de criar."""
         self._validate_relations(data.categoria_id, data.unidade_id)
+        # custo_medio is derived from movements, never client-set.
+        data = data.model_copy(update={"custo_medio": Decimal("0")})
         
         if data.codigo:
             existente = self.db.query(Material).filter(Material.codigo == data.codigo).first()
@@ -95,8 +107,22 @@ class MaterialService(BaseService[Material, MaterialCreate, MaterialUpdate]):
         return super().create(data)
 
     def update(self, id: int, data: MaterialUpdate) -> Material:
-        """CORREÇÃO: Verifica duplicidade de código e valida relações."""
         update_data = data.model_dump(exclude_unset=True)
+        if "custo_medio" in update_data:
+            # Derived/read-only: accepted for compatibility, not applied.
+            data = data.model_copy(update={"custo_medio": None})
+            update_data.pop("custo_medio")
+            # model_copy keeps the field in __pydantic_fields_set__; rebuild
+            # without it so BaseService does not write None over the average.
+            data = MaterialUpdate(**{k: v for k, v in update_data.items()})
+        if "estoque_minimo" in update_data or "estoque_maximo" in update_data:
+            current = self.get(id)
+            minimo = update_data.get("estoque_minimo", current.estoque_minimo)
+            maximo = update_data.get("estoque_maximo", current.estoque_maximo)
+            if maximo and minimo > maximo:
+                raise ValidationError(
+                    "estoque_minimo não pode ser maior que estoque_maximo."
+                )
         
         if "codigo" in update_data and update_data["codigo"]:
             existente = (
@@ -120,11 +146,11 @@ class MaterialService(BaseService[Material, MaterialCreate, MaterialUpdate]):
 
     def _validate_relations(self, categoria_id: int, unidade_id: int):
         categoria = self.db.query(CategoriaMaterial).filter(CategoriaMaterial.id == categoria_id).first()
-        if not categoria:
-            raise NotFoundError(f"Categoria com ID {categoria_id} não encontrada.")
+        if not categoria or not categoria.ativo:
+            raise NotFoundError(f"Categoria ativa com ID {categoria_id} não encontrada.")
         unidade = self.db.query(UnidadeMedida).filter(UnidadeMedida.id == unidade_id).first()
-        if not unidade:
-            raise NotFoundError(f"Unidade com ID {unidade_id} não encontrada.")
+        if not unidade or not unidade.ativo:
+            raise NotFoundError(f"Unidade ativa com ID {unidade_id} não encontrada.")
 
     def get_by_codigo(self, codigo: str) -> Material:
         obj = self.db.query(self.model).filter(self.model.codigo == codigo).first()
@@ -135,10 +161,11 @@ class MaterialService(BaseService[Material, MaterialCreate, MaterialUpdate]):
     def list_ativos(self, skip: int = 0, limit: int = 100):
         return (
             self.db.query(self.model)
-            .filter(self.model.ativo == True)
+            .options(selectinload(Material.categoria), selectinload(Material.unidade))
+            .filter(self.model.ativo.is_(True))
             .order_by(self.model.id.desc())
-            .offset(skip)
-            .limit(limit)
+            .offset(max(int(skip), 0))
+            .limit(min(max(int(limit), 1), 1000))
             .all()
         )
 
@@ -170,7 +197,10 @@ class FornecedorService(BaseService[Fornecedor, FornecedorCreate, FornecedorUpda
         cnpj = re.sub(r"[^0-9A-Za-z]", "", data.cnpj or "").upper()
         if not self._validar_cnpj(cnpj):
             raise ValidationError("CNPJ inválido.")
-        data = data.model_copy(update={"cnpj": cnpj})
+        data = data.model_copy(update={
+            "cnpj": cnpj,
+            "email": str(data.email).strip().lower() if data.email else None,
+        })
 
         existente = self.db.query(Fornecedor).filter(Fornecedor.cnpj == cnpj).first()
         if existente:
@@ -193,6 +223,8 @@ class FornecedorService(BaseService[Fornecedor, FornecedorCreate, FornecedorUpda
             if existente:
                 raise DuplicateError("Já existe fornecedor cadastrado com este CNPJ.")
             data = data.model_copy(update={"cnpj": cnpj})
+        if update_data.get("email"):
+            data = data.model_copy(update={"email": str(update_data["email"]).strip().lower()})
         return super().update(id, data)
 
     def get_by_cnpj(self, cnpj: str) -> Fornecedor:

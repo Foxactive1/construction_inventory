@@ -6,6 +6,9 @@ import logging
 
 from app.models import (
     ContagemInventario,
+    Obra,
+    StatusObra,
+    Usuario,
     Estoque,
     ItemContagemInventario,
     Material,
@@ -96,13 +99,31 @@ class ContagemInventarioService(BaseService[ContagemInventario, ContagemInventar
                 raise NotFoundError(
                     f"Material {item_data.material_id} não encontrado."
                 )
+            if not material.ativo:
+                raise ValidationError(f"Material {material.codigo} está inativo.")
 
     def _validate_relations(self, obra_id: int, usuario_id: int):
-        from app.models import Obra, Usuario
-        if not self.db.query(Obra).filter(Obra.id == obra_id).first():
+        obra = self.db.query(Obra).filter(Obra.id == obra_id).first()
+        if not obra:
             raise NotFoundError(f"Obra {obra_id} não encontrada.")
-        if not self.db.query(Usuario).filter(Usuario.id == usuario_id).first():
-            raise NotFoundError(f"Usuário {usuario_id} não encontrado.")
+        if obra.status != StatusObra.ATIVA:
+            raise ValidationError(
+                f"Obra {obra.codigo} está {obra.status.value}; "
+                "contagens exigem obra ativa."
+            )
+        usuario = self.db.query(Usuario).filter(Usuario.id == usuario_id).first()
+        if not usuario or not usuario.ativo:
+            raise NotFoundError(f"Usuário ativo {usuario_id} não encontrado.")
+
+    def update(self, id: int, data: ContagemInventarioUpdate) -> ContagemInventario:
+        """PUT only while aberta/em_andamento (item 17); the schema
+        already restricts the edit to observacao."""
+        contagem = self.get(id)
+        if contagem.status not in (StatusContagem.ABERTA, StatusContagem.EM_ANDAMENTO):
+            raise InvalidStatusTransitionError(
+                "Somente contagens abertas ou em andamento podem ser editadas."
+            )
+        return super().update(id, data)
 
     def finalizar(self, contagem_id: int) -> ContagemInventario:
         contagem = self.get_for_update(contagem_id)
@@ -161,6 +182,13 @@ class ContagemInventarioService(BaseService[ContagemInventario, ContagemInventar
                 item.diferenca = diferenca
                 if diferenca == 0:
                     continue
+                # Adjustment entries carry the current average cost so
+                # they do not dilute it; unknown cost (0) stays valueless
+                # internally instead of failing the approval.
+                custo_atual = None
+                if diferenca > 0:
+                    custo = (estoque.custo_medio if estoque else None) or item.material.custo_medio
+                    custo_atual = custo if custo and custo > 0 else None
                 mov_data = MovimentacaoEstoqueCreate(
                     obra_id=contagem.obra_id,
                     material_id=item.material_id,
@@ -170,10 +198,12 @@ class ContagemInventarioService(BaseService[ContagemInventario, ContagemInventar
                         else TipoMovimentacao.SAIDA
                     ),
                     quantidade=abs(diferenca),
+                    valor_unitario=custo_atual,
                     observacao=f"Ajuste automático da contagem {contagem_id}",
                 )
                 estoque_service.movimentar(
-                    mov_data, aprovador_id or contagem.usuario_id, commit=False
+                    mov_data, aprovador_id or contagem.usuario_id,
+                    commit=False, exigir_valor_entrada=False,
                 )
 
             contagem.status = StatusContagem.APROVADA

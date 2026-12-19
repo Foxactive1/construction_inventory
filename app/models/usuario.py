@@ -37,13 +37,13 @@ class Usuario(Base):
     nome: Mapped[str] = mapped_column(String(100), nullable=False)
     email: Mapped[str] = mapped_column(String(150), unique=True, nullable=False, index=True)
     senha_hash: Mapped[str] = mapped_column(String(255), nullable=False)
-    perfil_id: Mapped[int] = mapped_column(ForeignKey("perfis.id"), nullable=False)
+    perfil_id: Mapped[int] = mapped_column(ForeignKey("perfis.id", ondelete="RESTRICT"), nullable=False, index=True)
     ativo: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
     perfil: Mapped["Perfil"] = relationship(back_populates="usuarios")
-    obras: Mapped[List["ObraUsuario"]] = relationship(back_populates="usuario")
+    obras: Mapped[List["ObraUsuario"]] = relationship(back_populates="usuario", cascade="all, delete-orphan")
     movimentacoes: Mapped[List["MovimentacaoEstoque"]] = relationship(back_populates="usuario")
     pedidos: Mapped[List["PedidoCompra"]] = relationship(back_populates="usuario")  # NOVO
 
@@ -65,8 +65,8 @@ class ObraUsuario(Base):
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    obra_id: Mapped[int] = mapped_column(ForeignKey("obras.id"), nullable=False)
-    usuario_id: Mapped[int] = mapped_column(ForeignKey("usuarios.id"), nullable=False)
+    obra_id: Mapped[int] = mapped_column(ForeignKey("obras.id", ondelete="CASCADE"), nullable=False)
+    usuario_id: Mapped[int] = mapped_column(ForeignKey("usuarios.id", ondelete="CASCADE"), nullable=False, index=True)
     papel: Mapped[Optional[str]] = mapped_column(String(50))
 
     obra: Mapped["Obra"] = relationship(back_populates="usuarios")

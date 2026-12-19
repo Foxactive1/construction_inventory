@@ -22,6 +22,7 @@ class CategoriaMaterial(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     nome: Mapped[str] = mapped_column(String(80), unique=True, nullable=False)
     descricao: Mapped[Optional[str]] = mapped_column(String(200))
+    ativo: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true", nullable=False)
 
     materiais: Mapped[List["Material"]] = relationship(back_populates="categoria")
 
@@ -31,6 +32,7 @@ class UnidadeMedida(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     sigla: Mapped[str] = mapped_column(String(10), unique=True, nullable=False)
     descricao: Mapped[Optional[str]] = mapped_column(String(100))
+    ativo: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true", nullable=False)
 
     materiais: Mapped[List["Material"]] = relationship(back_populates="unidade")
 
@@ -40,14 +42,16 @@ class Material(Base):
         CheckConstraint("estoque_minimo >= 0", name="ck_material_estoque_minimo"),
         CheckConstraint("estoque_maximo >= 0", name="ck_material_estoque_maximo"),
         CheckConstraint("custo_medio >= 0", name="ck_material_custo_medio"),
+        # estoque_maximo = 0 means "no ceiling".
+        CheckConstraint("estoque_maximo = 0 OR estoque_minimo <= estoque_maximo", name="ck_material_minimo_maximo"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     codigo: Mapped[str] = mapped_column(String(30), unique=True, nullable=False, index=True)
     nome: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
     descricao: Mapped[Optional[str]] = mapped_column(Text)
-    categoria_id: Mapped[int] = mapped_column(ForeignKey("categorias_material.id"), nullable=False)
-    unidade_id: Mapped[int] = mapped_column(ForeignKey("unidades_medida.id"), nullable=False)
+    categoria_id: Mapped[int] = mapped_column(ForeignKey("categorias_material.id", ondelete="RESTRICT"), nullable=False, index=True)
+    unidade_id: Mapped[int] = mapped_column(ForeignKey("unidades_medida.id", ondelete="RESTRICT"), nullable=False, index=True)
     estoque_minimo: Mapped[Decimal] = mapped_column(Numeric(10, 2), default=0, nullable=False)
     estoque_maximo: Mapped[Decimal] = mapped_column(Numeric(10, 2), default=0, nullable=False)
     custo_medio: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=0, nullable=False)
