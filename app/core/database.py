@@ -26,7 +26,9 @@ logger = logging.getLogger(__name__)
 # -----------------------------------------------------------------------------
 # Configuração da URL do banco de dados
 # -----------------------------------------------------------------------------
-DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./construction_inventory.db")
+from app.core.config import settings
+
+DATABASE_URL = settings.DATABASE_URL
 
 # -----------------------------------------------------------------------------
 # Engine e Session (com scoped_session para segurança em multi-thread)
@@ -63,7 +65,7 @@ def init_db() -> None:
     Cria todas as tabelas no banco de dados.
     Deve ser chamado na inicialização da aplicação (startup event).
     """
-    logger.info(f"Inicializando banco de dados: {DATABASE_URL}")
+    logger.info("Inicializando banco de dados (%s)", DATABASE_URL.split("://", 1)[0])
     try:
         # Importa todos os modelos para garantir que estejam registrados na Base.metadata
         import app.models  # noqa: F401
