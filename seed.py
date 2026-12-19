@@ -1,476 +1,383 @@
 """
-Script de seed para popular o banco de dados com dados de exemplo.
-Uso:
-  python scripts/seed.py      (a partir da raiz do projeto)
-  python -m scripts.seed      (alternativa)
+Seed seguro do construction_inventory (item 2 da auditoria de 2026-12-19).
 
-Requer que a aplicação esteja configurada e o banco criado.
+Uso:
+  python seed.py
+
+Comportamento:
+
+- **Admin (produção)**: sempre garante perfis base + administrador a
+  partir de ``SEED_ADMIN_EMAIL``/``SEED_ADMIN_PASSWORD`` (senha >= 12,
+  sem email/senha padrão). Idempotente: usuário existente é promovido a
+  admin e reativado, com a senha preservada; redefinir a senha exige a
+  flag explícita ``SEED_ADMIN_RESET_PASSWORD=true``.
+- **Demo**: dados de exemplo (obras, materiais, estoque, movimentações,
+  solicitação, pedido, contagem, auditoria) só são criados com a flag
+  explícita ``SEED_DEMO=true``. Sem a flag, nenhum dado demo é criado.
+  O demo é idempotente (rodar 2x não duplica nem quebra) e **nunca
+  sobrescreve** registro/saldo pré-existente: só cria o que falta, e
+  movimentações demo só entram em estoque criado na mesma execução.
+- **Transacional**: tudo roda numa única transação. Se qualquer etapa
+  falhar, nada é gravado (sem o commit parcial silencioso da versão
+  antiga) e o processo sai com código 1 e mensagem clara.
+
+Em produção no Render (plano Free, sem Shell), o caminho principal é o
+bootstrap no startup da API (``SEED_ADMIN_ON_STARTUP=true``; ver README).
+Rodar este script localmente apontando para o Neon é só alternativa.
 """
 
+import os
 import sys
+from datetime import datetime, timezone
+from decimal import Decimal
 from pathlib import Path
-from datetime import datetime, date
 
-# Adiciona a raiz do projeto ao sys.path
 ROOT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT_DIR))
 
-# Importações da aplicação
-from app.core.database import SessionLocal, engine, Base
-from app.services.usuario import pwd_context
-import os
-
 from app.models import (
-    Perfil,
-    Usuario,
-    Obra,
-    CategoriaMaterial,
-    UnidadeMedida,
-    Fornecedor,
-    Material,
-    Estoque,
-    MovimentacaoEstoque,
-    SolicitacaoMaterial,
-    PedidoCompra,
-    ItemPedidoCompra,
-    ContagemInventario,
-    ItemContagemInventario,
     Auditoria,
+    CategoriaMaterial,
+    ContagemInventario,
+    Estoque,
+    Fornecedor,
+    ItemContagemInventario,
+    ItemPedidoCompra,
+    Material,
+    MovimentacaoEstoque,
+    Obra,
+    PedidoCompra,
+    SolicitacaoMaterial,
+    StatusContagem,
+    StatusObra,
+    StatusPedidoCompra,
+    TipoMovimentacao,
+    UnidadeMedida,
 )
+from app.services.admin_seed import env_flag, garantir_admin
+
+MARCA_DEMO = "[seed-demo]"
+
 
 # ------------------------------------------------------------
-# DADOS DE EXEMPLO
+# DEMO — só com SEED_DEMO=true; cria apenas o que falta
 # ------------------------------------------------------------
 
-def criar_perfis(session):
-    """Cria perfis básicos se não existirem."""
-    perfis = [
-        {"nome": "admin", "descricao": "Administrador do sistema", "permissoes": {"admin": True}},
-        {"nome": "gestor", "descricao": "Gestor de obras", "permissoes": {"ler": True, "escrever": True}},
-        {"nome": "operador", "descricao": "Operador de estoque", "permissoes": {"ler": True, "escrever": False}},
-    ]
-    for p in perfis:
-        perfil = session.query(Perfil).filter_by(nome=p["nome"]).first()
-        if not perfil:
-            perfil = Perfil(**p)
-            session.add(perfil)
-            session.flush()
-            print(f"Perfil criado: {p['nome']}")
-        else:
-            print(f"Perfil já existe: {p['nome']}")
-    return session.query(Perfil).all()
-
-
-def garantir_admin(session, perfis):
-    """Garante que o usuário admin exista e tenha um perfil adequado."""
-    admin = session.query(Usuario).filter_by(email=os.getenv("SEED_ADMIN_EMAIL", "admin@teste.com")).first()
-    if not admin:
-        perfil_admin = next((p for p in perfis if p.nome == "admin"), None)
-        if not perfil_admin:
-            perfil_admin = Perfil(nome="admin", descricao="Administrador", permissoes={"admin": True})
-            session.add(perfil_admin)
-            session.flush()
-        admin_password = os.getenv("SEED_ADMIN_PASSWORD", "")
-        if len(admin_password) < 12:
-            raise RuntimeError("Defina SEED_ADMIN_PASSWORD com pelo menos 12 caracteres.")
-        admin = Usuario(
-            nome="Administrador",
-            email=os.getenv("SEED_ADMIN_EMAIL", "admin@teste.com"),
-            senha_hash=pwd_context.hash(admin_password),
-            perfil_id=perfil_admin.id,
-            ativo=True,
-        )
-        session.add(admin)
-        session.flush()
-        print("Usuário administrador criado. Credenciais não são exibidas por segurança.")
-    else:
-        if not admin.perfil_id:
-            perfil_admin = next((p for p in perfis if p.nome == "admin"), None)
-            if perfil_admin:
-                admin.perfil_id = perfil_admin.id
-                session.add(admin)
-                session.flush()
-        print("Usuário admin já existe.")
-    return admin
-
-
-def criar_obras(session):
-    """Cria obras de exemplo."""
-    obras = [
+def _obras_demo(session):
+    dados = [
         {"codigo": "OBR-001", "nome": "Edifício Central", "descricao": "Obra do edifício central",
-         "endereco": "Av. Paulista, 1000", "status": "ativa"},
+         "endereco": "Av. Paulista, 1000", "status": StatusObra.ATIVA},
         {"codigo": "OBR-002", "nome": "Reforma do Escritório", "descricao": "Reforma do escritório da matriz",
-         "endereco": "Rua das Flores, 200", "status": "ativa"},
+         "endereco": "Rua das Flores, 200", "status": StatusObra.ATIVA},
+        # "planejada" não existe no enum StatusObra (quebrava o seed antigo).
         {"codigo": "OBR-003", "nome": "Residencial Verde", "descricao": "Residencial com 20 unidades",
-         "endereco": "Rua das Palmeiras, 300", "status": "planejada"},
+         "endereco": "Rua das Palmeiras, 300", "status": StatusObra.PARALISADA},
     ]
-    for o in obras:
-        obra = session.query(Obra).filter_by(codigo=o["codigo"]).first()
-        if not obra:
-            obra = Obra(**o)
+    obras = {}
+    for item in dados:
+        obra = session.query(Obra).filter_by(codigo=item["codigo"]).first()
+        if obra is None:
+            obra = Obra(**item)
             session.add(obra)
             session.flush()
-            print(f"Obra criada: {o['codigo']}")
-        else:
-            print(f"Obra já existe: {o['codigo']}")
-    return session.query(Obra).all()
+            print(f"Obra demo criada: {item['codigo']}")
+        obras[item["codigo"]] = obra
+    return obras
 
 
-def criar_categorias(session):
-    """Cria categorias de materiais."""
-    categorias = [
-        {"nome": "Hidráulica", "descricao": "Tubos, conexões, registros"},
-        {"nome": "Elétrica", "descricao": "Fios, disjuntores, tomadas"},
-        {"nome": "Estrutural", "descricao": "Cimento, areia, brita"},
-        {"nome": "Acabamento", "descricao": "Tinta, cerâmica, gesso"},
-    ]
-    for c in categorias:
-        cat = session.query(CategoriaMaterial).filter_by(nome=c["nome"]).first()
-        if not cat:
-            cat = CategoriaMaterial(**c)
-            session.add(cat)
+def _categorias_unidades_demo(session):
+    categorias = {}
+    for nome, descricao in [
+        ("Hidráulica", "Tubos, conexões, registros"),
+        ("Elétrica", "Fios, disjuntores, tomadas"),
+        ("Estrutural", "Cimento, areia, brita"),
+        ("Acabamento", "Tinta, cerâmica, gesso"),
+    ]:
+        categoria = session.query(CategoriaMaterial).filter_by(nome=nome).first()
+        if categoria is None:
+            categoria = CategoriaMaterial(nome=nome, descricao=descricao)
+            session.add(categoria)
             session.flush()
-            print(f"Categoria criada: {c['nome']}")
-        else:
-            print(f"Categoria já existe: {c['nome']}")
-    return session.query(CategoriaMaterial).all()
+        categorias[nome] = categoria
 
-
-def criar_unidades(session):
-    """Cria unidades de medida."""
-    unidades = [
-        {"sigla": "UN", "descricao": "Unidade"},
-        {"sigla": "M", "descricao": "Metro"},
-        {"sigla": "KG", "descricao": "Quilograma"},
-        {"sigla": "LT", "descricao": "Litro"},
-        {"sigla": "SC", "descricao": "Saco"},
-    ]
-    for u in unidades:
-        un = session.query(UnidadeMedida).filter_by(sigla=u["sigla"]).first()
-        if not un:
-            un = UnidadeMedida(**u)
-            session.add(un)
+    unidades = {}
+    for sigla, descricao in [
+        ("UN", "Unidade"), ("M", "Metro"), ("KG", "Quilograma"),
+        ("LT", "Litro"), ("SC", "Saco"),
+    ]:
+        unidade = session.query(UnidadeMedida).filter_by(sigla=sigla).first()
+        if unidade is None:
+            unidade = UnidadeMedida(sigla=sigla, descricao=descricao)
+            session.add(unidade)
             session.flush()
-            print(f"Unidade criada: {u['sigla']}")
-        else:
-            print(f"Unidade já existe: {u['sigla']}")
-    return session.query(UnidadeMedida).all()
+        unidades[sigla] = unidade
+    return categorias, unidades
 
 
-def criar_fornecedores(session):
-    """Cria fornecedores."""
-    fornecedores = [
-        {"cnpj": "12345678000101", "razao_social": "Fornecedora A", "email": "contato@fornecedoraA.com",
-         "telefone": "11-9999-0000", "endereco": "Rua Industrial, 1", "ativo": True},
-        {"cnpj": "98765432000101", "razao_social": "Fornecedora B", "email": "contato@fornecedoraB.com",
-         "telefone": "11-8888-0000", "endereco": "Av. Comercial, 2", "ativo": True},
-        {"cnpj": "45678912000101", "razao_social": "Fornecedora C", "email": "contato@fornecedoraC.com",
-         "telefone": "11-7777-0000", "endereco": "Rua dos Fornecedores, 3", "ativo": True},
-    ]
-    for f in fornecedores:
-        forn = session.query(Fornecedor).filter_by(cnpj=f["cnpj"]).first()
-        if not forn:
-            forn = Fornecedor(**f)
-            session.add(forn)
+def _fornecedores_demo(session):
+    fornecedores = {}
+    for cnpj, razao_social, email in [
+        ("12345678000101", "Fornecedora A", "contato@fornecedoraA.com"),
+        ("98765432000101", "Fornecedora B", "contato@fornecedoraB.com"),
+        ("45678912000101", "Fornecedora C", "contato@fornecedoraC.com"),
+    ]:
+        fornecedor = session.query(Fornecedor).filter_by(cnpj=cnpj).first()
+        if fornecedor is None:
+            fornecedor = Fornecedor(
+                cnpj=cnpj, razao_social=razao_social, email=email, ativo=True
+            )
+            session.add(fornecedor)
             session.flush()
-            print(f"Fornecedor criado: {f['razao_social']}")
-        else:
-            print(f"Fornecedor já existe: {f['razao_social']}")
-    return session.query(Fornecedor).all()
+            print(f"Fornecedor demo criado: {razao_social}")
+        fornecedores[cnpj] = fornecedor
+    return fornecedores
 
 
-def criar_materiais(session):
-    """Cria materiais associados a categorias e unidades."""
-    categorias = session.query(CategoriaMaterial).all()
-    unidades = session.query(UnidadeMedida).all()
-
-    materiais = [
-        {"codigo": "MAT-001", "nome": "Tubo PVC 50mm", "categoria_nome": "Hidráulica", "unidade_sigla": "M",
-         "estoque_minimo": 10, "estoque_maximo": 100, "custo_medio": 12.50, "ativo": True},
-        {"codigo": "MAT-002", "nome": "Cabo 2,5mm", "categoria_nome": "Elétrica", "unidade_sigla": "M",
-         "estoque_minimo": 20, "estoque_maximo": 200, "custo_medio": 3.80, "ativo": True},
-        {"codigo": "MAT-003", "nome": "Saco de Cimento 50kg", "categoria_nome": "Estrutural", "unidade_sigla": "SC",
-         "estoque_minimo": 5, "estoque_maximo": 50, "custo_medio": 28.00, "ativo": True},
-        {"codigo": "MAT-004", "nome": "Tinta Acrílica Branca 18L", "categoria_nome": "Acabamento", "unidade_sigla": "LT",
-         "estoque_minimo": 2, "estoque_maximo": 20, "custo_medio": 180.00, "ativo": True},
-        {"codigo": "MAT-005", "nome": "Registro 1/2 pol", "categoria_nome": "Hidráulica", "unidade_sigla": "UN",
-         "estoque_minimo": 5, "estoque_maximo": 50, "custo_medio": 15.00, "ativo": True},
-        {"codigo": "MAT-006", "nome": "Disjuntor 10A", "categoria_nome": "Elétrica", "unidade_sigla": "UN",
-         "estoque_minimo": 10, "estoque_maximo": 100, "custo_medio": 22.00, "ativo": True},
+def _materiais_demo(session, categorias, unidades):
+    dados = [
+        ("MAT-001", "Tubo PVC 50mm", "Hidráulica", "M", "10", "100", "12.50"),
+        ("MAT-002", "Cabo 2,5mm", "Elétrica", "M", "20", "200", "3.80"),
+        ("MAT-003", "Saco de Cimento 50kg", "Estrutural", "SC", "5", "50", "28.00"),
+        ("MAT-004", "Tinta Acrílica Branca 18L", "Acabamento", "LT", "2", "20", "180.00"),
+        ("MAT-005", "Registro 1/2 pol", "Hidráulica", "UN", "5", "50", "15.00"),
+        ("MAT-006", "Disjuntor 10A", "Elétrica", "UN", "10", "100", "22.00"),
     ]
-
-    for mat in materiais:
-        cat_nome = mat.pop("categoria_nome", None)
-        un_sigla = mat.pop("unidade_sigla", None)
-
-        categoria = next((c for c in categorias if c.nome == cat_nome), None)
-        unidade = next((u for u in unidades if u.sigla == un_sigla), None)
-
-        if not categoria or not unidade:
-            print(f"Erro: Categoria ou unidade não encontrada para material {mat['codigo']}")
-            continue
-
-        material = session.query(Material).filter_by(codigo=mat["codigo"]).first()
-        if not material:
-            material = Material(**mat, categoria_id=categoria.id, unidade_id=unidade.id)
+    materiais = {}
+    for codigo, nome, categoria, unidade, minimo, maximo, custo in dados:
+        material = session.query(Material).filter_by(codigo=codigo).first()
+        if material is None:
+            material = Material(
+                codigo=codigo,
+                nome=nome,
+                categoria_id=categorias[categoria].id,
+                unidade_id=unidades[unidade].id,
+                estoque_minimo=Decimal(minimo),
+                estoque_maximo=Decimal(maximo),
+                custo_medio=Decimal(custo),
+                ativo=True,
+            )
             session.add(material)
             session.flush()
-            print(f"Material criado: {material.codigo}")
-        else:
-            print(f"Material já existe: {material.codigo}")
-
-    return session.query(Material).all()
+            print(f"Material demo criado: {codigo}")
+        materiais[codigo] = material
+    return materiais
 
 
-def criar_estoque_inicial(session, obras, materiais, admin):
-    """Cria registros de estoque inicial para cada obra e material."""
-    for obra in obras:
-        for material in materiais:
-            estoque = session.query(Estoque).filter_by(
-                obra_id=obra.id, material_id=material.id
-            ).first()
-            if not estoque:
-                estoque = Estoque(
-                    obra_id=obra.id,
-                    material_id=material.id,
-                    quantidade=100,
-                    custo_medio=material.custo_medio,
-                )
-                session.add(estoque)
-                session.flush()
-                print(f"Estoque criado: Obra {obra.codigo} + Material {material.codigo}")
-            else:
-                print(f"Estoque já existe: Obra {obra.codigo} + Material {material.codigo}")
+def _estoque_e_movimentacoes_demo(session, obras, materiais, admin):
+    """Estoque inicial + movimentações, sem tocar em saldo pré-existente.
 
-
-def criar_movimentacoes_exemplo(session, obras, materiais):
-    """Cria algumas movimentações de exemplo (entrada e saída)."""
-    for obra in obras[:2]:
-        for material in materiais[:2]:
-            estoque = session.query(Estoque).filter_by(
-                obra_id=obra.id, material_id=material.id
-            ).first()
-            if not estoque:
+    Estoque que já existe é deixado exatamente como está (saldo real
+    nunca é sobrescrito) e não recebe movimentação demo. No estoque
+    criado agora, entrada/saída demo ajustam o saldo de forma
+    incremental a partir do saldo inicial criado nesta execução.
+    """
+    for obra in obras.values():
+        for material in materiais.values():
+            estoque = (
+                session.query(Estoque)
+                .filter_by(obra_id=obra.id, material_id=material.id)
+                .first()
+            )
+            if estoque is not None:
                 continue
-
-            mov_entrada = MovimentacaoEstoque(
+            estoque = Estoque(
                 obra_id=obra.id,
                 material_id=material.id,
-                tipo="entrada",
-                quantidade=10,
-                valor_unitario=material.custo_medio,
-                documento="NF-001",
-                observacao="Entrada inicial",
+                quantidade=Decimal("100"),
+                custo_medio=material.custo_medio,
             )
-            session.add(mov_entrada)
+            session.add(estoque)
+            session.flush()
 
-            mov_saida = MovimentacaoEstoque(
+            if obra.codigo in ("OBR-001", "OBR-002") and material.codigo in ("MAT-001", "MAT-002"):
+                for tipo, quantidade, valor, documento in [
+                    (TipoMovimentacao.ENTRADA, Decimal("10"), material.custo_medio, "NF-001"),
+                    (TipoMovimentacao.SAIDA, Decimal("5"), None, "SAIDA-001"),
+                ]:
+                    session.add(MovimentacaoEstoque(
+                        estoque_id=estoque.id,
+                        usuario_id=admin.id,
+                        tipo=tipo,
+                        quantidade=quantidade,
+                        valor_unitario=valor,
+                        documento=documento,
+                        observacao=f"{MARCA_DEMO} movimentação de exemplo",
+                    ))
+                    estoque.quantidade += (
+                        quantidade if tipo == TipoMovimentacao.ENTRADA else -quantidade
+                    )
+                session.flush()
+
+
+def _solicitacoes_demo(session, obras, materiais, admin):
+    for obra, material, quantidade, justificativa in [
+        (obras["OBR-001"], materiais["MAT-001"], Decimal("2"), "Necessário para obra 1"),
+        (obras["OBR-002"], materiais["MAT-002"], Decimal("5"), "Reposição de estoque"),
+    ]:
+        existe = (
+            session.query(SolicitacaoMaterial)
+            .filter_by(obra_id=obra.id, material_id=material.id, justificativa=justificativa)
+            .first()
+        )
+        if existe is None:
+            session.add(SolicitacaoMaterial(
                 obra_id=obra.id,
                 material_id=material.id,
-                tipo="saida",
-                quantidade=5,
-                valor_unitario=None,
-                documento="SAIDA-001",
-                observacao="Saída para produção",
-            )
-            session.add(mov_saida)
-
-    # Atualiza saldos após movimentações
-    for obra in obras[:2]:
-        for material in materiais[:2]:
-            estoque = session.query(Estoque).filter_by(
-                obra_id=obra.id, material_id=material.id
-            ).first()
-            if estoque:
-                entradas = sum(
-                    m.quantidade for m in session.query(MovimentacaoEstoque).filter_by(
-                        obra_id=obra.id, material_id=material.id, tipo="entrada"
-                    ).all()
-                )
-                saidas = sum(
-                    m.quantidade for m in session.query(MovimentacaoEstoque).filter_by(
-                        obra_id=obra.id, material_id=material.id, tipo="saida"
-                    ).all()
-                )
-                estoque.quantidade = 100 + entradas - saidas
-                print(f"Saldo atualizado: Obra {obra.codigo} Material {material.codigo} -> {estoque.quantidade}")
-
-    print("Movimentações criadas com sucesso.")
-
-
-def criar_solicitacoes_exemplo(session, obras, materiais, admin):
-    """Cria algumas solicitações de materiais."""
-    solicitacoes = [
-        {"obra": obras[0], "material": materiais[0], "quantidade": 2, "justificativa": "Necessário para obra 1"},
-        {"obra": obras[1], "material": materiais[1], "quantidade": 5, "justificativa": "Reposição de estoque"},
-    ]
-    for sol in solicitacoes:
-        solicitacao = session.query(SolicitacaoMaterial).filter_by(
-            obra_id=sol["obra"].id,
-            material_id=sol["material"].id,
-            justificativa=sol["justificativa"],
-        ).first()
-        if not solicitacao:
-            solicitacao = SolicitacaoMaterial(
-                obra_id=sol["obra"].id,
-                material_id=sol["material"].id,
                 usuario_id=admin.id,
-                quantidade=sol["quantidade"],
-                justificativa=sol["justificativa"],
-            )
-            session.add(solicitacao)
+                quantidade=quantidade,
+                justificativa=justificativa,
+            ))
             session.flush()
-            print(f"Solicitação criada: Obra {sol['obra'].codigo} - Material {sol['material'].codigo}")
-        else:
-            print(f"Solicitação já existe: Obra {sol['obra'].codigo} - Material {sol['material'].codigo}")
+            print(f"Solicitação demo criada: {obra.codigo} / {material.codigo}")
 
 
-def criar_pedidos_exemplo(session, obras, materiais, fornecedores):
-    """Cria um pedido de compra com itens."""
-    pedido = session.query(PedidoCompra).filter_by(numero="PED-001").first()
-    if not pedido:
-        pedido = PedidoCompra(
-            obra_id=obras[0].id,
-            fornecedor_id=fornecedores[0].id,
-            numero="PED-001",
-            data_emissao=date.today(),
-            status="pendente",
-        )
-        session.add(pedido)
-        session.flush()
-        print("Pedido de compra criado: PED-001")
-
-        item1 = ItemPedidoCompra(
+def _pedido_demo(session, obras, materiais, fornecedores, admin):
+    observacao = f"{MARCA_DEMO} pedido de compra de exemplo"
+    existe = session.query(PedidoCompra).filter_by(observacao=observacao).first()
+    if existe is not None:
+        return
+    pedido = PedidoCompra(
+        fornecedor_id=fornecedores["12345678000101"].id,
+        obra_id=obras["OBR-001"].id,
+        usuario_id=admin.id,
+        status=StatusPedidoCompra.RASCUNHO,
+        observacao=observacao,
+    )
+    session.add(pedido)
+    session.flush()
+    for material, quantidade in [(materiais["MAT-001"], Decimal("10")),
+                                 (materiais["MAT-002"], Decimal("5"))]:
+        session.add(ItemPedidoCompra(
             pedido_id=pedido.id,
-            material_id=materiais[0].id,
-            quantidade=10,
-            preco_unitario=materiais[0].custo_medio,
-            subtotal=10 * materiais[0].custo_medio,
+            material_id=material.id,
+            quantidade=quantidade,
+            valor_unitario=material.custo_medio,
+            quantidade_recebida=Decimal("0"),
+        ))
+    session.flush()
+    print("Pedido demo criado (rascunho).")
+
+
+def _contagem_demo(session, obras, materiais, admin):
+    observacao = f"{MARCA_DEMO} contagem inicial"
+    existe = (
+        session.query(ContagemInventario)
+        .filter_by(obra_id=obras["OBR-001"].id, observacao=observacao)
+        .first()
+    )
+    if existe is not None:
+        return
+    contagem = ContagemInventario(
+        obra_id=obras["OBR-001"].id,
+        usuario_id=admin.id,
+        status=StatusContagem.ABERTA,
+        data_inicio=datetime.now(timezone.utc),
+        data_fim=None,
+        observacao=observacao,
+    )
+    session.add(contagem)
+    session.flush()
+    for material in (materiais["MAT-001"], materiais["MAT-002"]):
+        session.add(ItemContagemInventario(
+            contagem_id=contagem.id,
+            material_id=material.id,
+            quantidade_sistema=Decimal("100"),
+            quantidade_contada=Decimal("90"),
+            diferenca=Decimal("-10"),
+        ))
+    session.flush()
+    print("Contagem demo criada (aberta).")
+
+
+def _auditorias_demo(session, admin):
+    for acao, entidade, entidade_id in [
+        ("LOGIN", "Usuario", str(admin.id)),
+        ("CRIAR", "Perfil", "1"),
+        ("ATUALIZAR", "Material", "1"),
+    ]:
+        existe = (
+            session.query(Auditoria)
+            .filter_by(usuario_id=admin.id, acao=acao, entidade=entidade,
+                       entidade_id=entidade_id)
+            .first()
         )
-        session.add(item1)
-        item2 = ItemPedidoCompra(
-            pedido_id=pedido.id,
-            material_id=materiais[1].id,
-            quantidade=5,
-            preco_unitario=materiais[1].custo_medio,
-            subtotal=5 * materiais[1].custo_medio,
-        )
-        session.add(item2)
-        print("Itens do pedido criados.")
-    else:
-        print("Pedido de compra PED-001 já existe.")
-
-
-def criar_contagens_exemplo(session, obras, materiais, admin):
-    """Cria uma contagem de inventário com itens."""
-    contagem = session.query(ContagemInventario).filter_by(obra_id=obras[0].id, status="pendente").first()
-    if not contagem:
-        contagem = ContagemInventario(
-            obra_id=obras[0].id,
-            data_inicio=datetime.now(),
-            data_fim=None,
-            status="pendente",
-            usuario_responsavel_id=admin.id,
-            observacao="Contagem inicial",
-        )
-        session.add(contagem)
-        session.flush()
-        print("Contagem de inventário criada.")
-
-        for material in materiais[:2]:
-            item = ItemContagemInventario(
-                contagem_id=contagem.id,
-                material_id=material.id,
-                quantidade_contada=90,
-                quantidade_sistema=100,
-                diferenca=-10,
-            )
-            session.add(item)
-        print("Itens da contagem criados.")
-    else:
-        print("Contagem de inventário já existe.")
-
-
-def criar_auditorias_exemplo(session, admin):
-    """Cria registros de auditoria."""
-    auditorias = [
-        {"usuario_id": admin.id, "acao": "LOGIN", "entidade": "Usuario", "entidade_id": admin.id, "detalhes": "Login efetuado"},
-        {"usuario_id": admin.id, "acao": "CRIAR", "entidade": "Perfil", "entidade_id": 1, "detalhes": "Criação de perfil admin"},
-        {"usuario_id": admin.id, "acao": "ATUALIZAR", "entidade": "Material", "entidade_id": 1, "detalhes": "Alteração de custo médio"},
-    ]
-    for aud in auditorias:
-        registro = session.query(Auditoria).filter_by(
-            usuario_id=aud["usuario_id"],
-            acao=aud["acao"],
-            entidade=aud["entidade"],
-            entidade_id=aud["entidade_id"],
-        ).first()
-        if not registro:
-            registro = Auditoria(**aud)
-            session.add(registro)
+        if existe is None:
+            session.add(Auditoria(
+                usuario_id=admin.id,
+                acao=acao,
+                entidade=entidade,
+                entidade_id=entidade_id,
+                dados_depois={"origem": MARCA_DEMO},
+            ))
             session.flush()
-            print(f"Auditoria criada: {aud['acao']} - {aud['entidade']}")
-        else:
-            print(f"Auditoria já existe: {aud['acao']} - {aud['entidade']}")
+
+
+def seed_demo(session, admin) -> None:
+    obras = _obras_demo(session)
+    categorias, unidades = _categorias_unidades_demo(session)
+    fornecedores = _fornecedores_demo(session)
+    materiais = _materiais_demo(session, categorias, unidades)
+    _estoque_e_movimentacoes_demo(session, obras, materiais, admin)
+    _solicitacoes_demo(session, obras, materiais, admin)
+    _pedido_demo(session, obras, materiais, fornecedores, admin)
+    _contagem_demo(session, obras, materiais, admin)
+    _auditorias_demo(session, admin)
 
 
 # ------------------------------------------------------------
 # FUNÇÃO PRINCIPAL
 # ------------------------------------------------------------
 
-def run_seed():
-    """Executa o seed no banco de dados."""
-    Base.metadata.create_all(bind=engine)  # Cria tabelas se não existirem
-    session = SessionLocal()
+def run_seed(session=None, demo=None) -> dict:
+    """Executa o seed numa única transação; retorna um resumo.
+
+    ``session`` injetável para testes (SQLite temporário). Sem sessão,
+    usa o banco configurado e garante as tabelas. ``demo=None`` lê a
+    flag ``SEED_DEMO`` do ambiente.
+    """
+    fechar_sessao = session is None
+    if session is None:
+        from app.core.database import Base, SessionLocal, engine
+
+        Base.metadata.create_all(bind=engine)
+        session = SessionLocal()
+
+    if demo is None:
+        demo = env_flag("SEED_DEMO")
+
     try:
-        print("Iniciando seed...")
-
-        perfis = criar_perfis(session)
+        admin, resultado_admin = garantir_admin(
+            session,
+            os.getenv("SEED_ADMIN_EMAIL", ""),
+            os.getenv("SEED_ADMIN_PASSWORD", "") or None,
+            reset_senha=env_flag("SEED_ADMIN_RESET_PASSWORD"),
+        )
+        if demo:
+            print("SEED_DEMO=true: criando dados de demonstração que faltam...")
+            seed_demo(session, admin)
+        else:
+            print("SEED_DEMO desligado: nenhum dado demo será criado.")
         session.commit()
-
-        admin = garantir_admin(session, perfis)
-        session.commit()
-
-        obras = criar_obras(session)
-        session.commit()
-
-        criar_categorias(session)
-        session.commit()
-        criar_unidades(session)
-        session.commit()
-
-        fornecedores = criar_fornecedores(session)
-        session.commit()
-
-        materiais = criar_materiais(session)
-        session.commit()
-
-        criar_estoque_inicial(session, obras, materiais, admin)
-        session.commit()
-
-        criar_movimentacoes_exemplo(session, obras, materiais)
-        session.commit()
-
-        criar_solicitacoes_exemplo(session, obras, materiais, admin)
-        session.commit()
-
-        criar_pedidos_exemplo(session, obras, materiais, fornecedores)
-        session.commit()
-
-        criar_contagens_exemplo(session, obras, materiais, admin)
-        session.commit()
-
-        criar_auditorias_exemplo(session, admin)
-        session.commit()
-
-        print("Seed concluído com sucesso!")
-    except Exception as e:
+    except Exception:
         session.rollback()
-        print(f"Erro durante o seed: {e}", file=sys.stderr)
-        sys.exit(1)
+        raise
     finally:
-        session.close()
+        if fechar_sessao:
+            session.close()
+
+    resumo = {"admin": resultado_admin, "demo": bool(demo)}
+    print(f"Seed concluído: admin={resultado_admin}, demo={bool(demo)}.")
+    return resumo
+
+
+def main() -> int:
+    try:
+        run_seed()
+    except Exception as exc:
+        print(f"Erro durante o seed (nada foi gravado): {exc}", file=sys.stderr)
+        return 1
+    return 0
 
 
 if __name__ == "__main__":
-    run_seed()
+    sys.exit(main())
