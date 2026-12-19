@@ -659,7 +659,7 @@ export function OperationModals({
                 {
                   obra_id: Number(form.obra_id),
                   material_id: Number(form.material_id),
-                  tipo: form.tipo,
+                  tipo: form.tipo || "entrada",
                   quantidade: Number(form.quantidade),
                   valor_unitario:
                     form.valor_unitario === ""
