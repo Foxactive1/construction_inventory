@@ -206,7 +206,9 @@ def atender_solicitacao(
     """
     service = SolicitacaoService(db)
     try:
-        # CORREÇÃO: Passa current_user.id para auditoria
+        # Same per-obra isolation as aprovar/recusar: fulfilling deducts
+        # stock, so an almoxarife from another obra must not reach it.
+        require_obra_access(db, current_user, service.get(solicitacao_id).obra_id)
         result = service.atender(solicitacao_id, current_user.id)
         logger.info(
             f"Solicitação {solicitacao_id} atendida por {current_user.email}"
