@@ -19,6 +19,27 @@ class BaseService(Generic[ModelType, CreateSchemaType, UpdateSchemaType]):
         self.model = model
         self.db = db
 
+    def _auditar(self, acao, obj, dados_antes=None, dados_depois=None):
+        """Best-effort audit hook (lazy import avoids a circular import
+        with app.services.auditoria, which subclasses BaseService).
+        The audit row joins this transaction; a failure there never
+        breaks the main operation."""
+        if self.model.__name__ == "Auditoria":
+            return
+        try:
+            from app.services.auditoria import registrar_auditoria, snapshot
+
+            registrar_auditoria(
+                self.db,
+                entidade=self.model.__name__,
+                entidade_id=getattr(obj, "id", None),
+                acao=acao,
+                dados_antes=dados_antes,
+                dados_depois=dados_depois if dados_depois is not None else snapshot(obj),
+            )
+        except Exception:
+            logger.exception("Falha inesperada no hook de auditoria; operação segue.")
+
     def get(self, id: int) -> ModelType:
         if id <= 0:
             raise ValidationError(f"ID deve ser maior que zero. Recebido: {id}")
@@ -68,6 +89,8 @@ class BaseService(Generic[ModelType, CreateSchemaType, UpdateSchemaType]):
         obj = self.model(**data.model_dump())
         self.db.add(obj)
         try:
+            self.db.flush()
+            self._auditar("CRIAR", obj)
             self.db.commit()
             self.db.refresh(obj)
             logger.info(f"{self.model.__name__} criado: ID={obj.id}")
@@ -83,9 +106,14 @@ class BaseService(Generic[ModelType, CreateSchemaType, UpdateSchemaType]):
 
     def update(self, id: int, data: UpdateSchemaType) -> ModelType:
         obj = self.get(id)
+        from app.services.auditoria import snapshot
+
+        dados_antes = snapshot(obj)
         for key, value in data.model_dump(exclude_unset=True).items():
             setattr(obj, key, value)
         try:
+            self.db.flush()
+            self._auditar("ATUALIZAR", obj, dados_antes=dados_antes)
             self.db.commit()
             self.db.refresh(obj)
             logger.info(f"{self.model.__name__} atualizado: ID={id}")
@@ -102,8 +130,13 @@ class BaseService(Generic[ModelType, CreateSchemaType, UpdateSchemaType]):
     def delete(self, id: int) -> None:
         obj = self.get(id)
         if hasattr(obj, 'ativo'):
+            from app.services.auditoria import snapshot
+
+            dados_antes = snapshot(obj)
             obj.ativo = False
             try:
+                self.db.flush()
+                self._auditar("EXCLUIR", obj, dados_antes=dados_antes)
                 self.db.commit()
                 logger.info(f"{self.model.__name__} {id} desativado (soft delete)")
             except SQLAlchemyError as e:
@@ -120,8 +153,13 @@ class BaseService(Generic[ModelType, CreateSchemaType, UpdateSchemaType]):
 
     def hard_delete(self, id: int) -> None:
         obj = self.get(id)
+        from app.services.auditoria import snapshot
+
+        dados_antes = snapshot(obj)
         self.db.delete(obj)
         try:
+            self.db.flush()
+            self._auditar("EXCLUIR", obj, dados_antes=dados_antes, dados_depois={})
             self.db.commit()
             logger.warning(f"{self.model.__name__} {id} REMOVIDO FISICAMENTE (hard delete)")
         except SQLAlchemyError as e:
