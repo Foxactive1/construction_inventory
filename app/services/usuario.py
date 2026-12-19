@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 from app.models import Usuario, Perfil
 from app.schemas import UsuarioCreate, UsuarioUpdate, UsuarioResponse
+from app.services.auditoria import registrar_auditoria, snapshot
 from app.services.base import BaseService
 from app.services.exceptions import (
     ValidationError, NotFoundError, DuplicateError, WeakPasswordError, InvalidEmailError
@@ -63,6 +64,11 @@ class UsuarioService(BaseService[Usuario, UsuarioCreate, UsuarioUpdate]):
         obj = self.model(**obj_data)
         self.db.add(obj)
         try:
+            self.db.flush()
+            registrar_auditoria(
+                self.db, entidade="Usuario", entidade_id=obj.id, acao="CRIAR",
+                dados_depois=snapshot(obj),
+            )
             self.db.commit()
             self.db.refresh(obj)
             return obj
@@ -72,6 +78,7 @@ class UsuarioService(BaseService[Usuario, UsuarioCreate, UsuarioUpdate]):
 
     def update(self, id: int, data: UsuarioUpdate) -> Usuario:
         obj = self.get(id)
+        dados_antes = snapshot(obj)
         update_data = data.model_dump(exclude_unset=True)
 
         if "email" in update_data:
@@ -92,6 +99,11 @@ class UsuarioService(BaseService[Usuario, UsuarioCreate, UsuarioUpdate]):
             setattr(obj, key, value)
 
         try:
+            self.db.flush()
+            registrar_auditoria(
+                self.db, entidade="Usuario", entidade_id=obj.id, acao="ATUALIZAR",
+                dados_antes=dados_antes, dados_depois=snapshot(obj),
+            )
             self.db.commit()
             self.db.refresh(obj)
             return obj
