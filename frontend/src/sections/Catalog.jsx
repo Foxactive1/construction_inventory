@@ -1,16 +1,122 @@
 import { Plus, Search } from "lucide-react";
 import { SectionError } from "../components/ui.jsx";
 
+function ReferencePanel({
+  title,
+  singular,
+  description,
+  items,
+  nameLabel,
+  nameOf,
+  newLabel,
+  emptyLabel,
+  modalType,
+  path,
+  openModal,
+  submit,
+  pendingActions,
+}) {
+  return (
+    <section className="panel">
+      <div className="panel-head">
+        <div>
+          <h3>{title}</h3>
+          <p>{description}</p>
+        </div>
+        <button
+          type="button"
+          className="primary compact"
+          onClick={() => openModal(modalType)}
+        >
+          <Plus size={15} aria-hidden="true" /> {newLabel}
+        </button>
+      </div>
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>{nameLabel}</th>
+              <th>Descrição</th>
+              <th>Status</th>
+              <th>Ações</th>
+            </tr>
+          </thead>
+          <tbody>
+            {items.map((item) => {
+              const busy = Boolean(
+                pendingActions[`${modalType}-${item.id}-toggle`],
+              );
+              const active = item.ativo !== false;
+              return (
+                <tr key={item.id}>
+                  <td>
+                    <b>{nameOf(item)}</b>
+                  </td>
+                  <td>{item.descricao || "—"}</td>
+                  <td>
+                    <span
+                      className={active ? "tag success" : "tag muted-tag"}
+                    >
+                      {active ? "Ativa" : "Inativa"}
+                    </span>
+                  </td>
+                  <td>
+                    <div className="table-actions">
+                      <button
+                        type="button"
+                        className="secondary compact-button"
+                        onClick={() => openModal(modalType, { ...item })}
+                      >
+                        Editar
+                      </button>
+                      <button
+                        type="button"
+                        className="secondary compact-button"
+                        disabled={busy}
+                        onClick={() =>
+                          submit(
+                            `${path}/${item.id}`,
+                            { ativo: !active },
+                            active
+                              ? `${singular} desativada com sucesso.`
+                              : `${singular} reativada com sucesso.`,
+                            "PUT",
+                            `${modalType}-${item.id}-toggle`,
+                          )
+                        }
+                      >
+                        {busy
+                          ? "Salvando..."
+                          : active
+                            ? "Desativar"
+                            : "Reativar"}
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+        {!items.length && <div className="empty">{emptyLabel}</div>}
+      </div>
+    </section>
+  );
+}
+
 export function MaterialsSection({
   data,
   rows,
   query,
   setQuery,
   openModal,
+  submit,
+  pendingActions = {},
   sectionError,
   onRetry,
 }) {
   return (
+    <>
     <section className="panel">
       <div className="panel-head">
         <div>
@@ -84,6 +190,37 @@ export function MaterialsSection({
         )}
       </div>
     </section>
+    <ReferencePanel
+      title="Categorias"
+      singular="Categoria"
+      description="Agrupamento dos materiais do catálogo"
+      items={data.categorias}
+      nameLabel="Categoria"
+      nameOf={(c) => c.nome}
+      newLabel="Nova categoria"
+      emptyLabel="Nenhuma categoria cadastrada. Cadastre uma para poder criar materiais."
+      modalType="category"
+      path="/materiais/categorias"
+      openModal={openModal}
+      submit={submit}
+      pendingActions={pendingActions}
+    />
+    <ReferencePanel
+      title="Unidades de medida"
+      singular="Unidade de medida"
+      description="Unidades usadas no estoque e nas movimentações"
+      items={data.unidades}
+      nameLabel="Sigla"
+      nameOf={(u) => u.sigla}
+      newLabel="Nova unidade"
+      emptyLabel="Nenhuma unidade cadastrada. Cadastre uma para poder criar materiais."
+      modalType="unit"
+      path="/materiais/unidades"
+      openModal={openModal}
+      submit={submit}
+      pendingActions={pendingActions}
+    />
+    </>
   );
 }
 
