@@ -3,16 +3,37 @@ import {
   AlertTriangle,
   Boxes,
   Building2,
-  Check,
+  CheckCircle2,
   ClipboardList,
+  Hammer,
   Package,
+  PauseCircle,
   RefreshCw,
   ShieldCheck,
   Truck,
 } from "lucide-react";
 import { Metric } from "../components/ui.jsx";
 
-export function OverviewSection({ data, lowStock, loading, onRefresh }) {
+const SECTION_LABELS = {
+  obras: "Obras",
+  materiais: "Materiais",
+  estoque: "Estoque",
+  solicitacoes: "Solicitações",
+  pedidos: "Compras",
+  categorias: "Categorias",
+  unidades: "Unidades",
+  fornecedores: "Fornecedores",
+  usuarios: "Usuários",
+};
+
+export function OverviewSection({
+  data,
+  lowStock,
+  loading,
+  onRefresh,
+  sectionErrors = {},
+}) {
+  const unavailable = Object.keys(sectionErrors);
   return (
     <>
       <div className="welcome-row">
@@ -22,10 +43,33 @@ export function OverviewSection({ data, lowStock, loading, onRefresh }) {
             Acompanhe os principais indicadores da sua operação.
           </p>
         </div>
-        <button className="secondary" onClick={onRefresh} disabled={loading}>
-          <RefreshCw size={16} /> Atualizar
+        <button
+          type="button"
+          className="secondary"
+          onClick={onRefresh}
+          disabled={loading}
+        >
+          <RefreshCw
+            size={16}
+            className={loading ? "spin" : ""}
+            aria-hidden="true"
+          />{" "}
+          Atualizar
         </button>
       </div>
+      {unavailable.length > 0 && (
+        <div className="alert page-alert" role="alert">
+          <AlertTriangle size={16} aria-hidden="true" />
+          <span>
+            Algumas seções não puderam ser carregadas (
+            {unavailable.map((key) => SECTION_LABELS[key] || key).join(", ")}
+            ). Os indicadores abaixo podem estar incompletos.
+          </span>
+          <button type="button" className="retry-button" onClick={onRefresh}>
+            <RefreshCw size={13} aria-hidden="true" /> Tentar novamente
+          </button>
+        </div>
+      )}
       <section className="metrics-grid">
         <Metric
           icon={Building2}
@@ -58,21 +102,21 @@ export function OverviewSection({ data, lowStock, loading, onRefresh }) {
       </section>
       <section className="metrics-grid metrics-grid-secondary">
         <Metric
-          icon={Building2}
+          icon={Hammer}
           label="Obras ativas"
           value={data.obras.filter((o) => o.status === "ativa").length}
           detail="Frentes em execução"
           tone="cyan"
         />
         <Metric
-          icon={Activity}
+          icon={PauseCircle}
           label="Obras paralisadas"
           value={data.obras.filter((o) => o.status === "paralisada").length}
           detail="Exigem acompanhamento"
           tone="orange"
         />
         <Metric
-          icon={Check}
+          icon={CheckCircle2}
           label="Obras concluídas"
           value={data.obras.filter((o) => o.status === "concluida").length}
           detail="Histórico preservado"
@@ -132,7 +176,7 @@ export function OverviewSection({ data, lowStock, loading, onRefresh }) {
             </div>
           ) : (
             <div className="empty">
-              <ShieldCheck size={24} />
+              <ShieldCheck size={24} aria-hidden="true" />
               <b>Nenhum alerta de estoque</b>
               <span>Os saldos estão acima dos mínimos cadastrados.</span>
             </div>
@@ -144,34 +188,29 @@ export function OverviewSection({ data, lowStock, loading, onRefresh }) {
               <h3>Fluxo operacional</h3>
               <p>Resumo dos processos</p>
             </div>
-            <Activity size={19} />
+            <Activity size={19} aria-hidden="true" />
           </div>
           <div className="summary-line">
             <span>
-              <ClipboardList size={17} /> Solicitações
+              <ClipboardList size={17} aria-hidden="true" /> Solicitações
             </span>
             <b>{data.solicitacoes.length}</b>
           </div>
           <div className="summary-line">
             <span>
-              <Truck size={17} /> Pedidos de compra
+              <Truck size={17} aria-hidden="true" /> Pedidos de compra
             </span>
             <b>{data.pedidos.length}</b>
           </div>
           <div className="summary-line">
             <span>
-              <Building2 size={17} /> Obras ativas
+              <Hammer size={17} aria-hidden="true" /> Obras ativas
             </span>
-            <b>
-              {
-                data.obras.filter((o) =>
-                  String(o.status).toLowerCase().includes("ativa"),
-                ).length
-              }
-            </b>
+            <b>{data.obras.filter((o) => o.status === "ativa").length}</b>
           </div>
           <div className="summary-note">
-            <Activity size={16} /> Indicadores atualizados via API.
+            <Activity size={16} aria-hidden="true" /> Indicadores atualizados
+            via API.
           </div>
         </article>
       </section>

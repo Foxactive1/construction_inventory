@@ -830,3 +830,264 @@ footer span {
   border-top: 1px solid var(--line);
   padding-top: 14px;
 }
+
+/* ---- Pacote 4: legibilidade, estados reais e acessibilidade ---- */
+/* Fontes mínimas legíveis e contraste reforçado nos textos críticos
+   (antes vários textos de 9-10px em cinza-azulado de baixo contraste). */
+:root {
+  --muted: #a3b4c2;
+}
+.eyebrow {
+  font-size: 10px;
+  color: #8ba3b4;
+}
+.workspace {
+  font-size: 10px;
+  color: #93a8b8;
+}
+.side-brand span {
+  font-size: 10px;
+}
+.user-chip b {
+  font-size: 12px;
+}
+.user-chip span {
+  font-size: 11px;
+}
+.muted {
+  font-size: 13px;
+}
+.metric-copy span,
+.metric-copy small {
+  font-size: 11px;
+}
+.panel-head p {
+  font-size: 11px;
+}
+th {
+  font-size: 10px;
+  color: #93a9ba;
+}
+td {
+  font-size: 12px;
+}
+td small {
+  font-size: 10px;
+  color: #93a9ba;
+}
+.tag {
+  font-size: 10px;
+}
+.summary-line {
+  font-size: 12px;
+}
+.summary-note {
+  font-size: 11px;
+}
+.empty span {
+  font-size: 11px;
+}
+.search-box input {
+  font-size: 12px;
+}
+.alert,
+.notice {
+  font-size: 12px;
+  line-height: 1.45;
+}
+.login-card label {
+  font-size: 12px;
+}
+.login-foot {
+  font-size: 11px;
+  color: #93aca9;
+}
+footer {
+  font-size: 11px;
+  color: #8299ab;
+}
+.form-field {
+  font-size: 12px;
+}
+.form-hint {
+  font-size: 11px;
+  color: #a3b6c4;
+}
+.purchase-item span {
+  font-size: 11px;
+}
+.purchase-item small {
+  font-size: 10px;
+}
+.team-member small {
+  font-size: 11px;
+  color: #a3b6c4;
+}
+.field-hint {
+  font-size: 11px;
+  color: #93a9ba;
+  line-height: 1.4;
+}
+.login-config-alert {
+  margin-top: 16px;
+}
+
+/* Pill de status refletindo o estado real da API */
+.status-pill {
+  font-size: 11px;
+}
+.status-loading,
+.status-partial {
+  color: #ffcf99;
+  background: #2b2113;
+  border-color: #57431f;
+}
+.status-error {
+  color: #ffb3a0;
+  background: #2e1b16;
+  border-color: #5f362b;
+}
+.status-idle {
+  color: #a3b4c2;
+  background: #16202a;
+  border-color: var(--line);
+}
+.dot-loading,
+.dot-partial {
+  background: #ffb967;
+  box-shadow: 0 0 10px #ffb967;
+}
+.dot-error {
+  background: #ff8a70;
+  box-shadow: 0 0 10px #ff8a70;
+}
+.dot-idle {
+  background: #7d93a5;
+  box-shadow: none;
+}
+
+/* Erro por seção + retry manual */
+.section-error {
+  margin-bottom: 14px;
+  flex-wrap: wrap;
+}
+.retry-button {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: transparent;
+  border: 1px solid currentColor;
+  color: inherit;
+  border-radius: 7px;
+  padding: 5px 9px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.page-alert .retry-button {
+  margin-left: auto;
+}
+
+/* Estados em andamento / desabilitados */
+.spin {
+  animation: ci-spin 0.9s linear infinite;
+}
+@keyframes ci-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+.action-button:disabled:hover {
+  filter: none;
+}
+.icon-button:disabled {
+  opacity: 0.55;
+}
+
+/* Foco visível para navegação por teclado */
+:focus-visible {
+  outline: 2px solid #39c7c1;
+  outline-offset: 2px;
+}
+.modal-card:focus {
+  outline: none;
+}
+
+/* Itens do pedido de compra (múltiplos) */
+.purchase-items {
+  display: grid;
+  gap: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 13px;
+  background: #0e1720;
+}
+.purchase-items-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #c6d4df;
+}
+.compact-button {
+  padding: 7px 10px;
+  font-size: 11px;
+}
+.purchase-item-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 0.8fr) minmax(0, 0.9fr) auto;
+  gap: 10px;
+  align-items: end;
+}
+.purchase-item-remove {
+  margin-bottom: 2px;
+}
+@media (max-width: 620px) {
+  .purchase-item-row {
+    grid-template-columns: 1fr 1fr auto;
+  }
+  .purchase-item-row .form-field:first-child {
+    grid-column: 1 / -1;
+  }
+}
+
+/* Sidebar mobile: rótulos somem visualmente, mas o nome acessível fica
+   no aria-label/title do botão (antes era font-size: 0). */
+@media (max-width: 720px) {
+  .side-brand-text,
+  .workspace,
+  .nav-label,
+  .user-chip-text {
+    display: none;
+  }
+  .nav-item,
+  .logout {
+    font-size: 13px;
+    justify-content: center;
+  }
+  .status-pill {
+    display: inline-flex;
+    font-size: 10px;
+    padding: 6px 8px;
+  }
+  .topbar h2 {
+    font-size: 16px;
+  }
+}
+
+.topbar {
+  gap: 12px;
+}
+.top-actions {
+  flex: none;
+}
+.status-pill {
+  white-space: nowrap;
+}

@@ -1,5 +1,15 @@
-import { AlertTriangle, X } from "lucide-react";
-import { Field, Modal } from "./ui.jsx";
+import { Loader2, Plus, Trash2, X } from "lucide-react";
+import {
+  isPositive2Decimals,
+  isValidCnpj,
+  isValidStockRange,
+  maskCnpj,
+  maskPhone,
+  normalizeEmail,
+} from "../utils/validation.js";
+import { Field, FormError, Modal } from "./ui.jsx";
+
+const DECIMAL_MSG = "Use no máximo 2 casas decimais nas quantidades e valores.";
 
 export function OperationModals({
   modal,
@@ -8,6 +18,7 @@ export function OperationModals({
   setForm,
   data,
   error,
+  setError,
   saving,
   submit,
   team,
@@ -15,7 +26,40 @@ export function OperationModals({
   teamLoading,
   addTeamMember,
   removeTeamMember,
+  pendingActions = {},
 }) {
+  const activeMaterials = data.materiais.filter((m) => m.ativo !== false);
+  const activeSuppliers = data.fornecedores.filter((f) => f.ativo);
+  const activeCategories = data.categorias.filter((c) => c.ativo !== false);
+  const activeUnits = data.unidades.filter((u) => u.ativo !== false);
+
+  function fail(message) {
+    setError(message);
+  }
+
+  // ---- purchase items (API accepts N itens; modal grows rows) ----
+  const purchaseItems =
+    Array.isArray(form.itens) && form.itens.length ? form.itens : [{}];
+  function setPurchaseItem(index, patch) {
+    const itens = purchaseItems.map((item, i) =>
+      i === index ? { ...item, ...patch } : item,
+    );
+    setForm({ ...form, itens });
+  }
+  function addPurchaseItem() {
+    setForm({ ...form, itens: [...purchaseItems, {}] });
+  }
+  function removePurchaseItem(index) {
+    if (purchaseItems.length <= 1) return;
+    setForm({
+      ...form,
+      itens: purchaseItems.filter((_, i) => i !== index),
+    });
+  }
+
+  const movementType = form.tipo || "entrada";
+  const isTransfer = movementType === "transferencia_saida";
+
   return (
     <>
       {modal === "supplier" && (
@@ -24,14 +68,18 @@ export function OperationModals({
             className="operation-form"
             onSubmit={(e) => {
               e.preventDefault();
+              if (!isValidCnpj(form.cnpj)) {
+                fail("CNPJ inválido: confira os números e os dígitos verificadores.");
+                return;
+              }
               submit(
                 "/fornecedores/",
                 {
-                  razao_social: form.razao_social,
+                  razao_social: (form.razao_social || "").trim(),
                   cnpj: form.cnpj,
                   contato: form.contato || null,
                   telefone: form.telefone || null,
-                  email: form.email || null,
+                  email: form.email ? normalizeEmail(form.email) : null,
                   endereco: form.endereco || null,
                   ativo: true,
                 },
@@ -53,10 +101,13 @@ export function OperationModals({
               <Field label="CNPJ">
                 <input
                   required
+                  inputMode="numeric"
                   maxLength="18"
                   placeholder="00.000.000/0000-00"
                   value={form.cnpj || ""}
-                  onChange={(e) => setForm({ ...form, cnpj: e.target.value })}
+                  onChange={(e) =>
+                    setForm({ ...form, cnpj: maskCnpj(e.target.value) })
+                  }
                 />
               </Field>
               <Field label="Contato">
@@ -70,10 +121,13 @@ export function OperationModals({
               </Field>
               <Field label="Telefone">
                 <input
-                  maxLength="20"
+                  type="tel"
+                  inputMode="tel"
+                  maxLength="15"
+                  placeholder="(00) 00000-0000"
                   value={form.telefone || ""}
                   onChange={(e) =>
-                    setForm({ ...form, telefone: e.target.value })
+                    setForm({ ...form, telefone: maskPhone(e.target.value) })
                   }
                 />
               </Field>
@@ -93,12 +147,7 @@ export function OperationModals({
                 onChange={(e) => setForm({ ...form, endereco: e.target.value })}
               />
             </Field>
-            {error && (
-              <div className="alert">
-                <AlertTriangle size={15} />
-                {error}
-              </div>
-            )}
+            <FormError message={error} />
             <div className="modal-actions">
               <button type="button" className="secondary" onClick={closeModal}>
                 Cancelar
@@ -116,19 +165,36 @@ export function OperationModals({
             className="operation-form"
             onSubmit={(e) => {
               e.preventDefault();
+              const materialIds = purchaseItems.map((i) =>
+                Number(i.material_id),
+              );
+              if (new Set(materialIds).size !== materialIds.length) {
+                fail("Cada material pode aparecer uma única vez no pedido; ajuste as quantidades.");
+                return;
+              }
+              if (
+                purchaseItems.some(
+                  (i) =>
+                    !isPositive2Decimals(i.quantidade) ||
+                    !isPositive2Decimals(i.valor_unitario),
+                )
+              ) {
+                fail(
+                  "Quantidade e valor unitário de cada item devem ser maiores que zero, com no máximo 2 casas decimais.",
+                );
+                return;
+              }
               submit(
                 "/pedidos/",
                 {
                   fornecedor_id: Number(form.fornecedor_id),
                   obra_id: Number(form.obra_id),
                   observacao: form.observacao || null,
-                  itens: [
-                    {
-                      material_id: Number(form.material_id),
-                      quantidade: Number(form.quantidade),
-                      valor_unitario: Number(form.valor_unitario),
-                    },
-                  ],
+                  itens: purchaseItems.map((i) => ({
+                    material_id: Number(i.material_id),
+                    quantidade: Number(i.quantidade),
+                    valor_unitario: Number(i.valor_unitario),
+                  })),
                 },
                 "Pedido criado como rascunho.",
               );
@@ -144,13 +210,11 @@ export function OperationModals({
                   }
                 >
                   <option value="">Selecione</option>
-                  {data.fornecedores
-                    .filter((f) => f.ativo)
-                    .map((f) => (
-                      <option key={f.id} value={f.id}>
-                        {f.razao_social}
-                      </option>
-                    ))}
+                  {activeSuppliers.map((f) => (
+                    <option key={f.id} value={f.id}>
+                      {f.razao_social}
+                    </option>
+                  ))}
                 </select>
               </Field>
               <Field label="Obra de destino">
@@ -169,48 +233,81 @@ export function OperationModals({
                   ))}
                 </select>
               </Field>
-              <Field label="Material">
-                <select
-                  required
-                  value={form.material_id || ""}
-                  onChange={(e) =>
-                    setForm({ ...form, material_id: e.target.value })
-                  }
+            </div>
+            <div className="purchase-items">
+              <div className="purchase-items-head">
+                <span>Itens do pedido</span>
+                <button
+                  type="button"
+                  className="secondary compact-button"
+                  onClick={addPurchaseItem}
+                  disabled={saving}
                 >
-                  <option value="">Selecione</option>
-                  {data.materiais
-                    .filter((m) => m.ativo)
-                    .map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.codigo} · {m.nome}
-                      </option>
-                    ))}
-                </select>
-              </Field>
-              <Field label="Quantidade">
-                <input
-                  required
-                  type="number"
-                  min="0.01"
-                  step="0.01"
-                  value={form.quantidade || ""}
-                  onChange={(e) =>
-                    setForm({ ...form, quantidade: e.target.value })
-                  }
-                />
-              </Field>
-              <Field label="Valor unitário (R$)">
-                <input
-                  required
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  value={form.valor_unitario || ""}
-                  onChange={(e) =>
-                    setForm({ ...form, valor_unitario: e.target.value })
-                  }
-                />
-              </Field>
+                  <Plus size={14} aria-hidden="true" /> Adicionar item
+                </button>
+              </div>
+              {purchaseItems.map((item, index) => (
+                <div className="purchase-item-row" key={index}>
+                  <Field label={`Material ${index + 1}`}>
+                    <select
+                      required
+                      value={item.material_id || ""}
+                      onChange={(e) =>
+                        setPurchaseItem(index, {
+                          material_id: e.target.value,
+                        })
+                      }
+                    >
+                      <option value="">Selecione</option>
+                      {activeMaterials.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.codigo} · {m.nome}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                  <Field label="Quantidade">
+                    <input
+                      required
+                      type="number"
+                      inputMode="decimal"
+                      min="0.01"
+                      step="0.01"
+                      value={item.quantidade || ""}
+                      onChange={(e) =>
+                        setPurchaseItem(index, {
+                          quantidade: e.target.value,
+                        })
+                      }
+                    />
+                  </Field>
+                  <Field label="Valor unitário (R$)">
+                    <input
+                      required
+                      type="number"
+                      inputMode="decimal"
+                      min="0.01"
+                      step="0.01"
+                      value={item.valor_unitario || ""}
+                      onChange={(e) =>
+                        setPurchaseItem(index, {
+                          valor_unitario: e.target.value,
+                        })
+                      }
+                    />
+                  </Field>
+                  <button
+                    type="button"
+                    className="action-button reject purchase-item-remove"
+                    title="Remover item"
+                    aria-label={`Remover item ${index + 1} do pedido`}
+                    disabled={saving || purchaseItems.length <= 1}
+                    onClick={() => removePurchaseItem(index)}
+                  >
+                    <Trash2 size={14} aria-hidden="true" />
+                  </button>
+                </div>
+              ))}
             </div>
             <Field label="Observação">
               <textarea
@@ -226,12 +323,7 @@ export function OperationModals({
               enviado. O recebimento gera a movimentação de entrada e atualiza o
               saldo na mesma transação.
             </p>
-            {error && (
-              <div className="alert">
-                <AlertTriangle size={15} />
-                {error}
-              </div>
-            )}
+            <FormError message={error} />
             <div className="modal-actions">
               <button type="button" className="secondary" onClick={closeModal}>
                 Cancelar
@@ -240,8 +332,8 @@ export function OperationModals({
                 className="primary"
                 disabled={
                   saving ||
-                  !data.fornecedores.some((f) => f.ativo) ||
-                  !data.materiais.length ||
+                  !activeSuppliers.length ||
+                  !activeMaterials.length ||
                   !data.obras.length
                 }
               >
@@ -257,6 +349,10 @@ export function OperationModals({
             className="operation-form"
             onSubmit={(e) => {
               e.preventDefault();
+              if (!isPositive2Decimals(form.quantidade)) {
+                fail(`Quantidade recebida deve ser maior que zero. ${DECIMAL_MSG}`);
+                return;
+              }
               submit(
                 `/pedidos/itens/${form.item_id}/receber`,
                 { quantidade: Number(form.quantidade) },
@@ -274,6 +370,7 @@ export function OperationModals({
               <input
                 required
                 type="number"
+                inputMode="decimal"
                 min="0.01"
                 max={form.pendente}
                 step="0.01"
@@ -283,12 +380,7 @@ export function OperationModals({
                 }
               />
             </Field>
-            {error && (
-              <div className="alert">
-                <AlertTriangle size={15} />
-                {error}
-              </div>
-            )}
+            <FormError message={error} />
             <div className="modal-actions">
               <button type="button" className="secondary" onClick={closeModal}>
                 Cancelar
@@ -316,24 +408,37 @@ export function OperationModals({
             {teamLoading ? (
               <div className="empty">Carregando equipe...</div>
             ) : team.length ? (
-              team.map((member) => (
-                <div className="team-member" key={member.id}>
-                  <div>
-                    <b>{member.usuario_nome}</b>
-                    <small>
-                      {member.usuario_email} · {member.papel || "Colaborador"}
-                    </small>
+              team.map((member) => {
+                const removing = Boolean(
+                  pendingActions[`team-remove-${member.usuario_id}`],
+                );
+                return (
+                  <div className="team-member" key={member.id}>
+                    <div>
+                      <b>{member.usuario_nome}</b>
+                      <small>
+                        {[member.usuario_email, member.papel || "Colaborador"]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </small>
+                    </div>
+                    <button
+                      type="button"
+                      className="action-button reject"
+                      title="Remover vínculo"
+                      aria-label={`Remover ${member.usuario_nome || "colaborador"} da equipe`}
+                      disabled={removing}
+                      onClick={() => removeTeamMember(member.usuario_id)}
+                    >
+                      {removing ? (
+                        <Loader2 size={14} className="spin" aria-hidden="true" />
+                      ) : (
+                        <X size={14} aria-hidden="true" />
+                      )}
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    className="action-button reject"
-                    title="Remover vínculo"
-                    onClick={() => removeTeamMember(member.usuario_id)}
-                  >
-                    <X size={14} />
-                  </button>
-                </div>
-              ))
+                );
+              })
             ) : (
               <div className="empty">
                 Nenhum colaborador vinculado a esta obra.
@@ -342,18 +447,52 @@ export function OperationModals({
           </div>
           <form className="operation-form team-form" onSubmit={addTeamMember}>
             <div className="form-grid">
-              <Field label="ID do usuário">
-                <input
-                  required
-                  type="number"
-                  min="1"
-                  value={form.usuario_id || ""}
-                  onChange={(e) =>
-                    setForm({ ...form, usuario_id: e.target.value })
-                  }
-                  placeholder="ID cadastrado"
-                />
-              </Field>
+              {data.usuarios.length ? (
+                <Field label="Usuário">
+                  <select
+                    required
+                    value={form.usuario_id || ""}
+                    onChange={(e) =>
+                      setForm({ ...form, usuario_id: e.target.value })
+                    }
+                  >
+                    <option value="">Selecione</option>
+                    {data.usuarios
+                      .filter((u) => u.ativo !== false)
+                      .map((u) => {
+                        const alreadyMember = team.some(
+                          (member) => member.usuario_id === u.id,
+                        );
+                        return (
+                          <option
+                            key={u.id}
+                            value={u.id}
+                            disabled={alreadyMember}
+                          >
+                            {u.nome || u.email || "Usuário #" + u.id}
+                            {alreadyMember ? " (já na equipe)" : ""}
+                          </option>
+                        );
+                      })}
+                  </select>
+                </Field>
+              ) : (
+                <Field
+                  label="ID do usuário"
+                  hint="A lista de usuários só aparece para administradores. Informe o ID cadastrado ou peça ao administrador para vincular."
+                >
+                  <input
+                    required
+                    type="number"
+                    min="1"
+                    value={form.usuario_id || ""}
+                    onChange={(e) =>
+                      setForm({ ...form, usuario_id: e.target.value })
+                    }
+                    placeholder="ID cadastrado"
+                  />
+                </Field>
+              )}
               <Field label="Papel na obra">
                 <input
                   maxLength="50"
@@ -363,12 +502,7 @@ export function OperationModals({
                 />
               </Field>
             </div>
-            {error && (
-              <div className="alert">
-                <AlertTriangle size={15} />
-                {error}
-              </div>
-            )}
+            <FormError message={error} />
             <div className="modal-actions">
               <button type="button" className="secondary" onClick={closeModal}>
                 Fechar
@@ -390,8 +524,8 @@ export function OperationModals({
             onSubmit={(e) => {
               e.preventDefault();
               const payload = {
-                codigo: form.codigo.trim(),
-                nome: form.nome.trim(),
+                codigo: (form.codigo || "").trim(),
+                nome: (form.nome || "").trim(),
                 descricao: form.descricao || null,
                 endereco: form.endereco || null,
                 responsavel_id: form.responsavel_id
@@ -447,7 +581,10 @@ export function OperationModals({
                   </select>
                 </Field>
               ) : (
-                <Field label="ID do responsável (opcional)">
+                <Field
+                  label="ID do responsável (opcional)"
+                  hint="A lista de usuários só aparece para administradores; informe o ID cadastrado se souber."
+                >
                   <input
                     type="number"
                     min="1"
@@ -494,12 +631,7 @@ export function OperationModals({
                 opcional e pode ser definido posteriormente.
               </p>
             )}
-            {error && (
-              <div className="alert">
-                <AlertTriangle size={15} />
-                {error}
-              </div>
-            )}
+            <FormError message={error} />
             <div className="modal-actions">
               <button type="button" className="secondary" onClick={closeModal}>
                 Cancelar
@@ -521,11 +653,17 @@ export function OperationModals({
             className="operation-form"
             onSubmit={(e) => {
               e.preventDefault();
+              if (!isValidStockRange(form.estoque_minimo, form.estoque_maximo)) {
+                fail(
+                  "Estoque máximo deve ser maior ou igual ao mínimo (ou 0 para sem teto), com no máximo 2 casas decimais.",
+                );
+                return;
+              }
               submit(
                 "/materiais/",
                 {
-                  codigo: form.codigo,
-                  nome: form.nome,
+                  codigo: (form.codigo || "").trim(),
+                  nome: (form.nome || "").trim(),
                   descricao: form.descricao || null,
                   categoria_id: Number(form.categoria_id),
                   unidade_id: Number(form.unidade_id),
@@ -564,7 +702,7 @@ export function OperationModals({
                   }
                 >
                   <option value="">Selecione</option>
-                  {data.categorias.map((c) => (
+                  {activeCategories.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.nome}
                     </option>
@@ -580,30 +718,35 @@ export function OperationModals({
                   }
                 >
                   <option value="">Selecione</option>
-                  {data.unidades.map((u) => (
+                  {activeUnits.map((u) => (
                     <option key={u.id} value={u.id}>
                       {u.sigla} · {u.descricao}
                     </option>
                   ))}
                 </select>
               </Field>
-              <Field label="Estoque mínimo">
+              <Field
+                label="Estoque mínimo"
+                hint="0 desativa o alerta de estoque crítico."
+              >
                 <input
                   type="number"
+                  inputMode="decimal"
                   min="0"
                   step="0.01"
-                  value={form.estoque_minimo || "0"}
+                  value={form.estoque_minimo ?? "0"}
                   onChange={(e) =>
                     setForm({ ...form, estoque_minimo: e.target.value })
                   }
                 />
               </Field>
-              <Field label="Estoque máximo">
+              <Field label="Estoque máximo" hint="0 = sem teto.">
                 <input
                   type="number"
+                  inputMode="decimal"
                   min="0"
                   step="0.01"
-                  value={form.estoque_maximo || "0"}
+                  value={form.estoque_maximo ?? "0"}
                   onChange={(e) =>
                     setForm({ ...form, estoque_maximo: e.target.value })
                   }
@@ -619,18 +762,13 @@ export function OperationModals({
                 }
               />
             </Field>
-            {!data.categorias.length || !data.unidades.length ? (
+            {!activeCategories.length || !activeUnits.length ? (
               <p className="form-hint">
-                Cadastre categorias e unidades de medida pela API antes de criar
-                materiais.
+                Cadastre categorias e unidades de medida ativas pela API antes
+                de criar materiais.
               </p>
             ) : null}
-            {error && (
-              <div className="alert">
-                <AlertTriangle size={15} />
-                {error}
-              </div>
-            )}
+            <FormError message={error} />
             <div className="modal-actions">
               <button type="button" className="secondary" onClick={closeModal}>
                 Cancelar
@@ -638,7 +776,7 @@ export function OperationModals({
               <button
                 className="primary"
                 disabled={
-                  saving || !data.categorias.length || !data.unidades.length
+                  saving || !activeCategories.length || !activeUnits.length
                 }
               >
                 {saving ? "Salvando..." : "Salvar material"}
@@ -654,26 +792,71 @@ export function OperationModals({
             className="operation-form"
             onSubmit={(e) => {
               e.preventDefault();
+              if (!isPositive2Decimals(form.quantidade)) {
+                fail(`Quantidade deve ser maior que zero. ${DECIMAL_MSG}`);
+                return;
+              }
+              if (
+                movementType === "entrada" &&
+                !isPositive2Decimals(form.valor_unitario)
+              ) {
+                fail(
+                  "Entrada exige valor unitário maior que zero, para não diluir o custo médio.",
+                );
+                return;
+              }
+              if (
+                form.valor_unitario !== "" &&
+                form.valor_unitario !== undefined &&
+                form.valor_unitario !== null &&
+                !isPositive2Decimals(form.valor_unitario)
+              ) {
+                // Schema is Decimal12Positivo: 0 would 422 on saida too.
+                fail(
+                  `Valor unitário, quando informado, deve ser maior que zero. ${DECIMAL_MSG}`,
+                );
+                return;
+              }
+              if (isTransfer && !form.obra_destino_id) {
+                fail("Selecione a obra de destino da transferência.");
+                return;
+              }
+              if (
+                isTransfer &&
+                Number(form.obra_destino_id) === Number(form.obra_id)
+              ) {
+                fail("A obra de destino deve ser diferente da obra de origem.");
+                return;
+              }
               submit(
                 "/movimentacoes/",
                 {
                   obra_id: Number(form.obra_id),
                   material_id: Number(form.material_id),
-                  tipo: form.tipo || "entrada",
+                  tipo: movementType,
                   quantidade: Number(form.quantidade),
+                  // Transfer legs carry the origin cost server-side; the
+                  // client must not invent a value for them.
                   valor_unitario:
-                    form.valor_unitario === ""
+                    isTransfer ||
+                    form.valor_unitario === "" ||
+                    form.valor_unitario === undefined
                       ? null
                       : Number(form.valor_unitario),
+                  obra_destino_id: isTransfer
+                    ? Number(form.obra_destino_id)
+                    : null,
                   documento: form.documento || null,
                   observacao: form.observacao || null,
                 },
-                "Movimentação registrada; saldo atualizado pelo razão de estoque.",
+                isTransfer
+                  ? "Transferência registrada nas duas obras."
+                  : "Movimentação registrada; saldo atualizado pelo razão de estoque.",
               );
             }}
           >
             <div className="form-grid">
-              <Field label="Obra">
+              <Field label={isTransfer ? "Obra de origem" : "Obra"}>
                 <select
                   required
                   value={form.obra_id || ""}
@@ -698,29 +881,39 @@ export function OperationModals({
                   }
                 >
                   <option value="">Selecione</option>
-                  {data.materiais
-                    .filter((m) => m.ativo !== false)
-                    .map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.codigo} · {m.nome}
-                      </option>
-                    ))}
+                  {activeMaterials.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.codigo} · {m.nome}
+                    </option>
+                  ))}
                 </select>
               </Field>
               <Field label="Tipo de movimentação">
                 <select
                   required
-                  value={form.tipo || "entrada"}
-                  onChange={(e) => setForm({ ...form, tipo: e.target.value })}
+                  value={movementType}
+                  onChange={(e) =>
+                    setForm({
+                      ...form,
+                      tipo: e.target.value,
+                      ...(e.target.value !== "transferencia_saida"
+                        ? { obra_destino_id: "" }
+                        : {}),
+                    })
+                  }
                 >
                   <option value="entrada">Entrada</option>
                   <option value="saida">Saída</option>
+                  <option value="transferencia_saida">
+                    Transferência entre obras
+                  </option>
                 </select>
               </Field>
               <Field label="Quantidade">
                 <input
                   required
                   type="number"
+                  inputMode="decimal"
                   min="0.01"
                   step="0.01"
                   value={form.quantidade || ""}
@@ -729,17 +922,54 @@ export function OperationModals({
                   }
                 />
               </Field>
-              <Field label="Valor unitário (R$)">
-                <input
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  value={form.valor_unitario ?? ""}
-                  onChange={(e) =>
-                    setForm({ ...form, valor_unitario: e.target.value })
+              {isTransfer ? (
+                <Field
+                  label="Obra de destino"
+                  hint="As duas pernas são gravadas juntas, pelo custo médio da origem."
+                >
+                  <select
+                    required
+                    value={form.obra_destino_id || ""}
+                    onChange={(e) =>
+                      setForm({ ...form, obra_destino_id: e.target.value })
+                    }
+                  >
+                    <option value="">Selecione</option>
+                    {data.obras
+                      .filter((o) => String(o.id) !== String(form.obra_id))
+                      .map((o) => (
+                        <option key={o.id} value={o.id}>
+                          {o.codigo} · {o.nome}
+                        </option>
+                      ))}
+                  </select>
+                </Field>
+              ) : (
+                <Field
+                  label={
+                    movementType === "entrada"
+                      ? "Valor unitário (R$) *"
+                      : "Valor unitário (R$)"
                   }
-                />
-              </Field>
+                  hint={
+                    movementType === "entrada"
+                      ? "Obrigatório na entrada: alimenta o custo médio."
+                      : undefined
+                  }
+                >
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    min={movementType === "entrada" ? "0.01" : "0"}
+                    step="0.01"
+                    required={movementType === "entrada"}
+                    value={form.valor_unitario ?? ""}
+                    onChange={(e) =>
+                      setForm({ ...form, valor_unitario: e.target.value })
+                    }
+                  />
+                </Field>
+              )}
               <Field label="Documento / NF">
                 <input
                   maxLength="100"
@@ -763,12 +993,7 @@ export function OperationModals({
               O saldo não é editado diretamente. A API valida disponibilidade e
               registra a movimentação para manter a trilha de auditoria.
             </p>
-            {error && (
-              <div className="alert">
-                <AlertTriangle size={15} />
-                {error}
-              </div>
-            )}
+            <FormError message={error} />
             <div className="modal-actions">
               <button type="button" className="secondary" onClick={closeModal}>
                 Cancelar
@@ -787,6 +1012,12 @@ export function OperationModals({
             className="operation-form"
             onSubmit={(e) => {
               e.preventDefault();
+              if (!isPositive2Decimals(form.quantidade)) {
+                fail(
+                  `Quantidade solicitada deve ser maior que zero. ${DECIMAL_MSG}`,
+                );
+                return;
+              }
               submit(
                 "/solicitacoes/",
                 {
@@ -825,13 +1056,11 @@ export function OperationModals({
                   }
                 >
                   <option value="">Selecione</option>
-                  {data.materiais
-                    .filter((m) => m.ativo !== false)
-                    .map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.codigo} · {m.nome}
-                      </option>
-                    ))}
+                  {activeMaterials.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.codigo} · {m.nome}
+                    </option>
+                  ))}
                 </select>
               </Field>
             </div>
@@ -839,6 +1068,7 @@ export function OperationModals({
               <input
                 required
                 type="number"
+                inputMode="decimal"
                 min="0.01"
                 step="0.01"
                 value={form.quantidade || ""}
@@ -856,12 +1086,7 @@ export function OperationModals({
                 }
               />
             </Field>
-            {error && (
-              <div className="alert">
-                <AlertTriangle size={15} />
-                {error}
-              </div>
-            )}
+            <FormError message={error} />
             <div className="modal-actions">
               <button type="button" className="secondary" onClick={closeModal}>
                 Cancelar

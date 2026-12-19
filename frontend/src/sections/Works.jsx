@@ -1,4 +1,5 @@
 import { Pencil, Plus, Search, Users } from "lucide-react";
+import { SectionError } from "../components/ui.jsx";
 
 export function WorksSection({
   data,
@@ -7,6 +8,8 @@ export function WorksSection({
   setQuery,
   openModal,
   openTeam,
+  sectionError,
+  onRetry,
 }) {
   return (
     <section className="panel">
@@ -17,18 +20,24 @@ export function WorksSection({
         </div>
         <div className="panel-actions">
           <div className="search-box">
-            <Search size={16} />
+            <Search size={16} aria-hidden="true" />
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Buscar obra..."
+              aria-label="Buscar obra"
             />
           </div>
-          <button className="primary compact" onClick={() => openModal("work")}>
-            <Plus size={15} /> Nova obra
+          <button
+            type="button"
+            className="primary compact"
+            onClick={() => openModal("work")}
+          >
+            <Plus size={15} aria-hidden="true" /> Nova obra
           </button>
         </div>
       </div>
+      <SectionError message={sectionError} onRetry={onRetry} />
       <div className="table-wrap">
         <table>
           <thead>
@@ -80,18 +89,22 @@ export function WorksSection({
                 <td>
                   <div className="table-actions">
                     <button
+                      type="button"
                       className="action-button"
                       title="Equipe da obra"
+                      aria-label={`Equipe da obra ${o.nome}`}
                       onClick={() => openTeam(o)}
                     >
-                      <Users size={14} />
+                      <Users size={14} aria-hidden="true" />
                     </button>
                     <button
+                      type="button"
                       className="action-button"
                       title="Editar obra"
+                      aria-label={`Editar obra ${o.nome}`}
                       onClick={() => openModal("work", o)}
                     >
-                      <Pencil size={14} />
+                      <Pencil size={14} aria-hidden="true" />
                     </button>
                   </div>
                 </td>
@@ -99,7 +112,7 @@ export function WorksSection({
             ))}
           </tbody>
         </table>
-        {!workRows.length && (
+        {!workRows.length && !sectionError && (
           <div className="empty">
             Nenhuma obra encontrada. Cadastre a primeira obra para iniciar o
             acompanhamento.
