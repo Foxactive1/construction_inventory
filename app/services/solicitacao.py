@@ -5,6 +5,7 @@ import logging
 
 from app.models import SolicitacaoMaterial, StatusSolicitacao, Usuario, TipoMovimentacao
 from app.schemas import SolicitacaoMaterialCreate, SolicitacaoMaterialUpdate, MovimentacaoEstoqueCreate
+from app.services.auditoria import registrar_auditoria
 from app.services.base import BaseService
 from app.services.exceptions import (
     NotFoundError, InvalidStatusTransitionError, ValidationError, InsufficientStockError
@@ -70,7 +71,7 @@ class SolicitacaoService(BaseService[SolicitacaoMaterial, SolicitacaoMaterialCre
         Aprova uma solicitação pendente.
         CORREÇÃO: Verifica se o aprovador tem permissão (perfil gerente+).
         """
-        sol = self.get(solicitacao_id)
+        sol = self.get_for_update(solicitacao_id)
         if sol.status != StatusSolicitacao.PENDENTE:
             raise InvalidStatusTransitionError("Solicitação não está pendente.")
 
@@ -85,6 +86,12 @@ class SolicitacaoService(BaseService[SolicitacaoMaterial, SolicitacaoMaterialCre
 
         sol.status = StatusSolicitacao.APROVADA
         sol.aprovado_por = aprovador_id
+        registrar_auditoria(
+            self.db, entidade="SolicitacaoMaterial", entidade_id=sol.id,
+            acao="APROVAR", usuario_id=aprovador_id,
+            dados_antes={"status": StatusSolicitacao.PENDENTE.value},
+            dados_depois={"status": sol.status.value, "aprovado_por": aprovador_id},
+        )
         self.db.commit()
         self.db.refresh(sol)
         logger.info(f"Solicitação {solicitacao_id} aprovada por usuário {aprovador_id}")
@@ -95,7 +102,7 @@ class SolicitacaoService(BaseService[SolicitacaoMaterial, SolicitacaoMaterialCre
         Recusa uma solicitação pendente.
         CORREÇÃO: Verifica permissão do aprovador.
         """
-        sol = self.get(solicitacao_id)
+        sol = self.get_for_update(solicitacao_id)
         if sol.status != StatusSolicitacao.PENDENTE:
             raise InvalidStatusTransitionError("Solicitação não está pendente.")
 
@@ -109,6 +116,12 @@ class SolicitacaoService(BaseService[SolicitacaoMaterial, SolicitacaoMaterialCre
 
         sol.status = StatusSolicitacao.RECUSADA
         sol.aprovado_por = aprovador_id
+        registrar_auditoria(
+            self.db, entidade="SolicitacaoMaterial", entidade_id=sol.id,
+            acao="RECUSAR", usuario_id=aprovador_id,
+            dados_antes={"status": StatusSolicitacao.PENDENTE.value},
+            dados_depois={"status": sol.status.value, "aprovado_por": aprovador_id},
+        )
         self.db.commit()
         self.db.refresh(sol)
         logger.info(f"Solicitação {solicitacao_id} recusada por usuário {aprovador_id}")
@@ -122,7 +135,7 @@ class SolicitacaoService(BaseService[SolicitacaoMaterial, SolicitacaoMaterialCre
         - Verifica se há estoque suficiente
         - Cria movimentação de saída no estoque
         """
-        sol = self.get(solicitacao_id)
+        sol = self.get_for_update(solicitacao_id)
         if sol.status != StatusSolicitacao.APROVADA:
             raise InvalidStatusTransitionError("Solicitação precisa estar aprovada.")
 
@@ -150,6 +163,12 @@ class SolicitacaoService(BaseService[SolicitacaoMaterial, SolicitacaoMaterialCre
         )
         estoque_service.movimentar(movement, atendente_id or sol.usuario_id, commit=False)
         sol.status = StatusSolicitacao.ATENDIDA
+        registrar_auditoria(
+            self.db, entidade="SolicitacaoMaterial", entidade_id=sol.id,
+            acao="ATENDER", usuario_id=atendente_id or sol.usuario_id,
+            dados_antes={"status": StatusSolicitacao.APROVADA.value},
+            dados_depois={"status": sol.status.value, "quantidade": str(sol.quantidade)},
+        )
         self.db.commit()
         self.db.refresh(sol)
         logger.info(

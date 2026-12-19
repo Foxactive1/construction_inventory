@@ -12,6 +12,7 @@ from app.models import (
     Usuario,
 )
 from app.schemas import EstoqueCreate, EstoqueUpdate, MovimentacaoEstoqueCreate
+from app.services.auditoria import registrar_auditoria
 from app.services.base import BaseService
 from app.services.exceptions import (
     NotFoundError, InsufficientStockError, ValidationError, TransactionError
@@ -147,6 +148,18 @@ class EstoqueService(BaseService[Estoque, EstoqueCreate, EstoqueUpdate]):
             )
             self.db.add(mov)
             self.db.flush()
+            registrar_auditoria(
+                self.db, entidade="MovimentacaoEstoque", entidade_id=mov.id,
+                acao="MOVIMENTAR", usuario_id=usuario_id,
+                dados_depois={
+                    "estoque_id": estoque.id,
+                    "obra_id": mov_data.obra_id,
+                    "material_id": mov_data.material_id,
+                    "tipo": mov_data.tipo.value,
+                    "quantidade": str(mov_data.quantidade),
+                    "saldo_resultante": str(estoque.quantidade),
+                },
+            )
 
             nested.commit()
             if commit:

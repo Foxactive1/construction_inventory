@@ -45,8 +45,15 @@ services:
         value: https://construction-inventory-api.onrender.com
       - key: ACCESS_TOKEN_EXPIRE_MINUTES
         value: "60"
-      # Seed inicial do admin (rodar `python seed.py` uma vez via Shell).
-      # Depois do primeiro acesso, apague SEED_ADMIN_PASSWORD no painel.
+      # Bootstrap do admin no startup (o plano Free não tem Shell):
+      # 1) no painel, defina SEED_ADMIN_ON_STARTUP=true,
+      #    SEED_ADMIN_EMAIL e SEED_ADMIN_PASSWORD (senha >= 12);
+      # 2) redeploy e confirme o login do admin;
+      # 3) desligue SEED_ADMIN_ON_STARTUP e apague SEED_ADMIN_PASSWORD
+      #    do painel. O bootstrap é idempotente (promove/reativa sem
+      #    trocar a senha; reset só com SEED_ADMIN_RESET_PASSWORD=true).
+      - key: SEED_ADMIN_ON_STARTUP
+        sync: false
       - key: SEED_ADMIN_EMAIL
         sync: false
       - key: SEED_ADMIN_PASSWORD

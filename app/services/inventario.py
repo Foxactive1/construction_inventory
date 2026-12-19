@@ -4,8 +4,20 @@ from decimal import Decimal
 from sqlalchemy.orm import Session
 import logging
 
-from app.models import ContagemInventario, ItemContagemInventario, StatusContagem
-from app.schemas import ContagemInventarioCreate, ContagemInventarioUpdate
+from app.models import (
+    ContagemInventario,
+    Estoque,
+    ItemContagemInventario,
+    Material,
+    StatusContagem,
+    TipoMovimentacao,
+)
+from app.schemas import (
+    ContagemInventarioCreate,
+    ContagemInventarioUpdate,
+    MovimentacaoEstoqueCreate,
+)
+from app.services.auditoria import registrar_auditoria, snapshot
 from app.services.base import BaseService
 from app.services.exceptions import NotFoundError, InvalidStatusTransitionError, ValidationError
 from app.services.estoque import EstoqueService
@@ -18,45 +30,72 @@ class ContagemInventarioService(BaseService[ContagemInventario, ContagemInventar
         super().__init__(ContagemInventario, db)
 
     def create(self, data: ContagemInventarioCreate) -> ContagemInventario:
-        """
-        Cria uma nova contagem de inventário.
-        CORREÇÕES:
-        - Consulta estoque real para calcular diferença
-        - Valida quantidade_contada >= 0
+        """Cria uma contagem validando itens antes de gravar qualquer linha.
+
+        - Material repetido na mesma contagem é rejeitado (o ajuste seria
+          aplicado em dobro na aprovação).
+        - Material inexistente é rejeitado com erro claro, em vez de
+          estourar a FK no commit (500).
+        - ``quantidade_sistema``/``diferenca`` gravam o snapshot do saldo
+          na criação apenas como registro; o ajuste da aprovação é
+          recalculado sobre o saldo atual (ver ``aprovar``).
         """
         self._validate_relations(data.obra_id, data.usuario_id)
+        self._validate_itens(data.itens)
 
-        # Cria contagem sem itens
-        contagem_data = data.model_dump(exclude={"itens"})
-        contagem = ContagemInventario(**contagem_data)
-        self.db.add(contagem)
-        self.db.flush()
-
-        # Cria itens com diferença calculada do estoque REAL
         estoque_service = EstoqueService(self.db)
-        for item_data in data.itens:
-            if item_data.quantidade_contada < 0:
-                raise ValidationError("Quantidade contada não pode ser negativa.")
+        try:
+            contagem = ContagemInventario(**data.model_dump(exclude={"itens"}))
+            self.db.add(contagem)
+            self.db.flush()
 
-            # CORREÇÃO: Consulta estoque real em vez de confiar no input
-            try:
-                saldo_real = estoque_service.consultar_saldo(data.obra_id, item_data.material_id)
-            except NotFoundError:
-                saldo_real = Decimal("0")
+            for item_data in data.itens:
+                saldo_real = estoque_service.consultar_saldo(
+                    data.obra_id, item_data.material_id
+                )
+                self.db.add(
+                    ItemContagemInventario(
+                        contagem_id=contagem.id,
+                        material_id=item_data.material_id,
+                        quantidade_sistema=saldo_real,
+                        quantidade_contada=item_data.quantidade_contada,
+                        diferenca=item_data.quantidade_contada - saldo_real,
+                    )
+                )
 
-            item = ItemContagemInventario(
-                contagem_id=contagem.id,
-                material_id=item_data.material_id,
-                quantidade_sistema=saldo_real,  # Usa valor real do estoque
-                quantidade_contada=item_data.quantidade_contada,
-                diferenca=item_data.quantidade_contada - saldo_real,
+            registrar_auditoria(
+                self.db, entidade="ContagemInventario", entidade_id=contagem.id,
+                acao="CRIAR", usuario_id=data.usuario_id,
+                dados_depois=snapshot(contagem),
             )
-            self.db.add(item)
-
-        self.db.commit()
+            self.db.commit()
+        except Exception:
+            self.db.rollback()
+            raise
         self.db.refresh(contagem)
         logger.info(f"Contagem {contagem.id} criada com {len(data.itens)} itens.")
         return contagem
+
+    def _validate_itens(self, itens) -> None:
+        vistos = set()
+        for item_data in itens:
+            if item_data.quantidade_contada < 0:
+                raise ValidationError("Quantidade contada não pode ser negativa.")
+            if item_data.material_id in vistos:
+                raise ValidationError(
+                    f"Material {item_data.material_id} repetido na contagem. "
+                    "Informe cada material uma única vez."
+                )
+            vistos.add(item_data.material_id)
+            material = (
+                self.db.query(Material)
+                .filter(Material.id == item_data.material_id)
+                .first()
+            )
+            if not material:
+                raise NotFoundError(
+                    f"Material {item_data.material_id} não encontrado."
+                )
 
     def _validate_relations(self, obra_id: int, usuario_id: int):
         from app.models import Obra, Usuario
@@ -66,87 +105,113 @@ class ContagemInventarioService(BaseService[ContagemInventario, ContagemInventar
             raise NotFoundError(f"Usuário {usuario_id} não encontrado.")
 
     def finalizar(self, contagem_id: int) -> ContagemInventario:
-        """
-        Finaliza a contagem, definindo data_fim e status.
-        CORREÇÃO: Verifica se todos os itens esperados foram contados.
-        """
-        contagem = self.get(contagem_id)
+        contagem = self.get_for_update(contagem_id)
         if contagem.status not in [StatusContagem.ABERTA, StatusContagem.EM_ANDAMENTO]:
             raise InvalidStatusTransitionError("Contagem não pode ser finalizada.")
-
-        # CORREÇÃO: Verifica se há itens na contagem
-        if not contagem.itens or len(contagem.itens) == 0:
+        self.db.expire(contagem, ["itens"])
+        if not contagem.itens:
             raise ValidationError("Não é possível finalizar uma contagem sem itens.")
 
+        status_anterior = contagem.status
         contagem.status = StatusContagem.FINALIZADA
         contagem.data_fim = datetime.now(timezone.utc)
+        registrar_auditoria(
+            self.db, entidade="ContagemInventario", entidade_id=contagem.id,
+            acao="FINALIZAR", usuario_id=contagem.usuario_id,
+            dados_antes={"status": status_anterior.value},
+            dados_depois={"status": contagem.status.value},
+        )
         self.db.commit()
         self.db.refresh(contagem)
         logger.info(f"Contagem {contagem_id} finalizada.")
         return contagem
 
     def aprovar(self, contagem_id: int, aprovador_id: int = None) -> ContagemInventario:
+        """Aprova uma contagem finalizada ajustando o estoque.
+
+        A linha da contagem é travada (``get_for_update``) antes da
+        checagem de status e cada saldo é relido sob lock no momento da
+        aprovação: o ajuste é ``quantidade_contada - saldo_atual``, não a
+        diferença do snapshot da criação. Movimentações entre a criação e
+        a aprovação, portanto, não são desfeitas pelo ajuste. Os campos
+        ``quantidade_sistema``/``diferenca`` do item são atualizados para
+        o saldo/diferença efetivamente aplicados.
         """
-        Aprova uma contagem finalizada.
-        CORREÇÕES:
-        - Gera movimentação de ajuste no estoque para cada item com diferença
-        - Registra quem aprovou
-        """
-        contagem = self.get(contagem_id)
+        contagem = self.get_for_update(contagem_id)
         if contagem.status != StatusContagem.FINALIZADA:
             raise InvalidStatusTransitionError("Apenas contagens finalizadas podem ser aprovadas.")
+        self.db.expire(contagem, ["itens"])
 
-        # CORREÇÃO: Gera movimentações de ajuste para itens com diferença
         estoque_service = EstoqueService(self.db)
-        for item in contagem.itens:
-            if item.diferenca != 0:
-                # Cria movimentação de ajuste
-                from app.schemas import MovimentacaoEstoqueCreate
-                from app.models import TipoMovimentacao
-                from enum import Enum
-
-                tipo_ajuste = (
-                    TipoMovimentacao.ENTRADA
-                    if item.diferenca > 0
-                    else TipoMovimentacao.SAIDA
+        try:
+            for item in contagem.itens:
+                estoque = (
+                    self.db.query(Estoque)
+                    .filter(
+                        Estoque.obra_id == contagem.obra_id,
+                        Estoque.material_id == item.material_id,
+                    )
+                    .populate_existing()
+                    .with_for_update()
+                    .first()
                 )
-
+                saldo_atual = estoque.quantidade if estoque else Decimal("0")
+                diferenca = item.quantidade_contada - saldo_atual
+                item.quantidade_sistema = saldo_atual
+                item.diferenca = diferenca
+                if diferenca == 0:
+                    continue
                 mov_data = MovimentacaoEstoqueCreate(
                     obra_id=contagem.obra_id,
                     material_id=item.material_id,
-                    tipo=tipo_ajuste,
-                    quantidade=abs(item.diferenca),
+                    tipo=(
+                        TipoMovimentacao.ENTRADA
+                        if diferenca > 0
+                        else TipoMovimentacao.SAIDA
+                    ),
+                    quantidade=abs(diferenca),
                     observacao=f"Ajuste automático da contagem {contagem_id}",
                 )
-                try:
-                    estoque_service.movimentar(mov_data, aprovador_id or contagem.usuario_id, commit=False)
-                except Exception as e:
-                    logger.error(f"Erro ao gerar ajuste para item {item.id}: {e}")
-                    raise ValidationError(f"Erro ao aplicar ajuste de estoque: {e}")
+                estoque_service.movimentar(
+                    mov_data, aprovador_id or contagem.usuario_id, commit=False
+                )
 
-        contagem.status = StatusContagem.APROVADA
-        # Registra quem aprovou
-        if aprovador_id and hasattr(contagem, 'aprovado_por'):
-            contagem.aprovado_por = aprovador_id
-
-        self.db.commit()
+            contagem.status = StatusContagem.APROVADA
+            if aprovador_id and hasattr(contagem, "aprovado_por"):
+                contagem.aprovado_por = aprovador_id
+            registrar_auditoria(
+                self.db, entidade="ContagemInventario", entidade_id=contagem.id,
+                acao="APROVAR", usuario_id=aprovador_id or contagem.usuario_id,
+                dados_antes={"status": StatusContagem.FINALIZADA.value},
+                dados_depois={"status": contagem.status.value},
+            )
+            self.db.commit()
+        except Exception as e:
+            self.db.rollback()
+            if isinstance(e, (NotFoundError, InvalidStatusTransitionError, ValidationError)):
+                raise
+            logger.error(f"Erro ao aprovar contagem {contagem_id}: {e}")
+            raise ValidationError(f"Erro ao aplicar ajuste de estoque: {e}")
         self.db.refresh(contagem)
         logger.info(f"Contagem {contagem_id} aprovada por usuário {aprovador_id}.")
         return contagem
 
     def cancelar(self, contagem_id: int, usuario_id: int = None) -> ContagemInventario:
-        """
-        Cancela uma contagem.
-        CORREÇÃO: Registra quem cancelou.
-        """
-        contagem = self.get(contagem_id)
+        contagem = self.get_for_update(contagem_id)
+        status_anterior = contagem.status
         if contagem.status in [StatusContagem.APROVADA, StatusContagem.CANCELADA]:
             raise InvalidStatusTransitionError("Contagem já aprovada ou cancelada não pode ser alterada.")
 
         contagem.status = StatusContagem.CANCELADA
-        if usuario_id and hasattr(contagem, 'cancelado_por'):
+        if usuario_id and hasattr(contagem, "cancelado_por"):
             contagem.cancelado_por = usuario_id
 
+        registrar_auditoria(
+            self.db, entidade="ContagemInventario", entidade_id=contagem.id,
+            acao="CANCELAR", usuario_id=usuario_id or contagem.usuario_id,
+            dados_antes={"status": status_anterior.value},
+            dados_depois={"status": contagem.status.value},
+        )
         self.db.commit()
         self.db.refresh(contagem)
         logger.info(f"Contagem {contagem_id} cancelada por usuário {usuario_id}.")

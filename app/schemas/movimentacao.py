@@ -24,6 +24,10 @@ class MovimentacaoEstoqueUpdate(BaseModel):
     observacao: Optional[str] = None
 
 class MovimentacaoEstoqueResponse(MovimentacaoEstoqueBase):
+    # obra_id/material_id are derived from the related estoque (see model
+    # properties); estoque_id/usuario_id expose the ledger row itself.
     id: int
+    estoque_id: int
+    usuario_id: int
     created_at: datetime
     model_config = ConfigDict(from_attributes=True)

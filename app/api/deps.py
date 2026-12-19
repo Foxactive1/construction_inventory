@@ -10,6 +10,7 @@ from app.core.config import settings
 from app.core.database import SessionLocal
 from app.models import Obra, ObraUsuario, Usuario
 from app.services import UsuarioService
+from app.services.auditoria import definir_usuario_auditoria
 from app.services.exceptions import NotFoundError
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
@@ -53,6 +54,8 @@ def get_current_user(
 
     if not usuario.ativo:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Usuário inativo.")
+    # Audit rows written by services in this request carry this user.
+    definir_usuario_auditoria(usuario.id)
     return usuario
 
 

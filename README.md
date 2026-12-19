@@ -50,15 +50,37 @@ alembic upgrade head
 
 A migração baseline usa criação idempotente de tabelas ausentes e não remove tabelas ou registros existentes. Ela não altera colunas preexistentes; alterações futuras devem ser entregues em migrações incrementais revisadas.
 
-### Seed de demonstração
+### Seed e administrador inicial
 
-O seed não contém senha padrão. Para criar o administrador inicial, defina `SEED_ADMIN_EMAIL` e `SEED_ADMIN_PASSWORD` com credenciais exclusivas e fortes, e então execute:
+Não há email nem senha padrão. O seed é idempotente e transacional
+(falha não grava nada): usuário existente é promovido a admin e
+reativado com a senha preservada; redefinir a senha exige a flag
+explícita `SEED_ADMIN_RESET_PASSWORD=true` (senha com pelo menos 12
+caracteres).
+
+**Produção no Render (plano Free, sem Shell)** — caminho principal é o
+bootstrap no startup da API:
+
+1. No painel do Render, defina `SEED_ADMIN_ON_STARTUP=true`,
+   `SEED_ADMIN_EMAIL` e `SEED_ADMIN_PASSWORD` (exclusivos e fortes).
+2. Faça redeploy e confirme o login do administrador.
+3. Desligue `SEED_ADMIN_ON_STARTUP` (remova ou ponha `false`) e apague
+   `SEED_ADMIN_PASSWORD` do painel.
+
+Se o bootstrap falhar (ex.: senha curta), a API continua no ar e o erro
+aparece no log — corrija as variáveis e redeploy.
+
+**Execução manual** (local/desenvolvimento):
 
 ```bash
-python seed.py
+SEED_ADMIN_EMAIL=... SEED_ADMIN_PASSWORD=... python seed.py
 ```
 
-Não execute seed em produção sem revisar previamente os dados e o ambiente.
+Dados de demonstração (obras, materiais, estoque etc.) só são criados
+com a flag explícita `SEED_DEMO=true`; sem ela, o seed garante apenas
+perfis base e o administrador. O demo nunca sobrescreve saldo ou
+registro pré-existente. Rodar o seed local apontando para o Neon de
+produção é apenas alternativa ao bootstrap, não o caminho principal.
 
 ## Frontend — execução local
 

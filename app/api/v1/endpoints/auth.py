@@ -32,6 +32,9 @@ def login(
     access_token = jwt.encode(
         {
             "sub": usuario.email,
+            # uid lets the audit middleware attribute writes to the user
+            # without a database lookup; older tokens simply lack it.
+            "uid": usuario.id,
             "exp": datetime.now(timezone.utc) + access_token_expires,
         },
         settings.SECRET_KEY,

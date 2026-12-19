@@ -9,6 +9,7 @@ from app.models import (
     TipoMovimentacao,
 )
 from app.schemas import PedidoCompraCreate, PedidoCompraUpdate, MovimentacaoEstoqueCreate
+from app.services.auditoria import registrar_auditoria, snapshot
 from app.services.base import BaseService
 from app.services.estoque import EstoqueService
 from app.services.exceptions import (
@@ -61,6 +62,11 @@ class PedidoCompraService(BaseService[PedidoCompra, PedidoCompraCreate, PedidoCo
                     valor_unitario=item_data.valor_unitario,
                     quantidade_recebida=Decimal("0"),
                 ))
+            registrar_auditoria(
+                self.db, entidade="PedidoCompra", entidade_id=pedido.id,
+                acao="CRIAR", usuario_id=data.usuario_id,
+                dados_depois=snapshot(pedido),
+            )
             self.db.commit()
             self.db.refresh(pedido)
             return pedido
@@ -89,7 +95,11 @@ class PedidoCompraService(BaseService[PedidoCompra, PedidoCompraCreate, PedidoCo
     def alterar_status(
         self, pedido_id: int, novo_status: StatusPedidoCompra, usuario_id: int | None = None
     ) -> PedidoCompra:
-        pedido = self.get(pedido_id)
+        # Lock + refresh before the status check so a concurrent
+        # cancelar/receber cannot both pass on a stale status.
+        pedido = self.get_for_update(pedido_id)
+        status_anterior = pedido.status
+        self.db.expire(pedido, ["itens"])
         if novo_status == StatusPedidoCompra.ENVIADO and pedido.status == StatusPedidoCompra.RASCUNHO:
             pedido.status = StatusPedidoCompra.ENVIADO
         elif novo_status == StatusPedidoCompra.CANCELADO and pedido.status in (
@@ -100,6 +110,12 @@ class PedidoCompraService(BaseService[PedidoCompra, PedidoCompraCreate, PedidoCo
             raise InvalidStatusTransitionError(
                 "A transição solicitada não é permitida. Recebimento parcial/total é automático."
             )
+        registrar_auditoria(
+            self.db, entidade="PedidoCompra", entidade_id=pedido.id,
+            acao="ALTERAR_STATUS", usuario_id=usuario_id,
+            dados_antes={"status": status_anterior.value},
+            dados_depois={"status": pedido.status.value},
+        )
         self.db.commit()
         self.db.refresh(pedido)
         logger.info("Pedido %s alterado para %s por usuário %s", pedido_id, novo_status.value, usuario_id)
@@ -113,6 +129,7 @@ class PedidoCompraService(BaseService[PedidoCompra, PedidoCompraCreate, PedidoCo
         item = (
             self.db.query(ItemPedidoCompra)
             .filter(ItemPedidoCompra.id == item_id)
+            .populate_existing()
             .with_for_update()
             .first()
         )
@@ -121,6 +138,7 @@ class PedidoCompraService(BaseService[PedidoCompra, PedidoCompraCreate, PedidoCo
         pedido = (
             self.db.query(PedidoCompra)
             .filter(PedidoCompra.id == item.pedido_id)
+            .populate_existing()
             .with_for_update()
             .first()
         )
@@ -144,10 +162,29 @@ class PedidoCompraService(BaseService[PedidoCompra, PedidoCompraCreate, PedidoCo
             # Ledger movement and purchase item share the same database transaction.
             EstoqueService(self.db).movimentar(movement, usuario_id, commit=False)
             item.quantidade_recebida += quantidade_recebida
-            if all(i.quantidade_recebida >= i.quantidade for i in pedido.itens):
+            self.db.flush()
+            # Re-read every item under the pedido lock; the cached
+            # collection may predate a concurrent partial receiving.
+            itens = (
+                self.db.query(ItemPedidoCompra)
+                .filter(ItemPedidoCompra.pedido_id == pedido.id)
+                .populate_existing()
+                .with_for_update()
+                .all()
+            )
+            if all(i.quantidade_recebida >= i.quantidade for i in itens):
                 pedido.status = StatusPedidoCompra.RECEBIDO_TOTAL
             else:
                 pedido.status = StatusPedidoCompra.RECEBIDO_PARCIAL
+            registrar_auditoria(
+                self.db, entidade="PedidoCompra", entidade_id=pedido.id,
+                acao="RECEBER_ITEM", usuario_id=usuario_id,
+                dados_depois={
+                    "item_id": item.id,
+                    "quantidade_recebida": str(quantidade_recebida),
+                    "status": pedido.status.value,
+                },
+            )
             self.db.commit()
             self.db.refresh(item)
             logger.info(

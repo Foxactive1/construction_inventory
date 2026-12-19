@@ -70,3 +70,13 @@ class MovimentacaoEstoque(Base):
 
     estoque: Mapped["Estoque"] = relationship(back_populates="movimentacoes")
     usuario: Mapped["Usuario"] = relationship(back_populates="movimentacoes")
+
+    # Derived from the ledger row's estoque so API responses can keep the
+    # obra_id/material_id contract without duplicating columns here.
+    @property
+    def obra_id(self) -> Optional[int]:
+        return self.estoque.obra_id if self.estoque is not None else None
+
+    @property
+    def material_id(self) -> Optional[int]:
+        return self.estoque.material_id if self.estoque is not None else None

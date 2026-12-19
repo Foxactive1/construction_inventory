@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_db, get_current_active_user, require_almoxarife_or_above
+from app.models import Fornecedor
 from app.schemas import FornecedorCreate, FornecedorUpdate, FornecedorResponse
 from app.services import FornecedorService
 from app.services.exceptions import NotFoundError, ValidationError, DuplicateError
@@ -13,8 +14,18 @@ router = APIRouter()
 
 @router.get("/", response_model=List[FornecedorResponse])
 def list_fornecedores(skip: int = 0, limit: int = 100, ativos: bool = True, db: Session = Depends(get_db), current_user=Depends(get_current_active_user)):
-    results = FornecedorService(db).get_all(skip=skip, limit=limit)
-    return [item for item in results if item.ativo] if ativos else results
+    # Filter before offset/limit: filtering the page afterwards made
+    # pagination return short pages while more active rows existed,
+    # which breaks clients that page until a short page.
+    query = db.query(Fornecedor)
+    if ativos:
+        query = query.filter(Fornecedor.ativo.is_(True))
+    return (
+        query.order_by(Fornecedor.id.desc())
+        .offset(max(skip, 0))
+        .limit(min(max(limit, 1), 1000))
+        .all()
+    )
 
 
 @router.get("/{fornecedor_id}", response_model=FornecedorResponse)
