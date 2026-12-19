@@ -11,6 +11,7 @@ import {
   Package,
   RefreshCw,
   Truck,
+  Users,
   X,
 } from "lucide-react";
 import pkg from "../package.json";
@@ -31,6 +32,7 @@ import {
 import { PurchasesSection, RequestsSection } from "./sections/Operations.jsx";
 import { OverviewSection } from "./sections/Overview.jsx";
 import { WorksSection } from "./sections/Works.jsx";
+import { UsersSection } from "./sections/Users.jsx";
 
 const EMPTY = {
   obras: [],
@@ -42,6 +44,7 @@ const EMPTY = {
   fornecedores: [],
   categorias: [],
   unidades: [],
+  perfis: [],
 };
 
 const CONFIG_ERROR = API_CONFIG_MISSING
@@ -63,6 +66,8 @@ const LOAD_ENDPOINTS = [
   // Non-admins get 403 on /usuarios/: that only means "no user list for
   // selects" (team/responsible fall back to ID), not a section failure.
   ["usuarios", "/usuarios/", { forbiddenIsEmpty: true }],
+  // Same admin-only rule for profiles (user form needs the list).
+  ["perfis", "/perfis/", { forbiddenIsEmpty: true }],
 ];
 
 const SECTION_LABELS = {
@@ -75,6 +80,7 @@ const SECTION_LABELS = {
   unidades: "Unidades",
   fornecedores: "Fornecedores",
   usuarios: "Usuários",
+  perfis: "Perfis",
 };
 
 export default function App() {
@@ -92,7 +98,7 @@ export default function App() {
   const [sectionErrors, setSectionErrors] = useState({});
   const [apiStatus, setApiStatus] = useState("idle"); // idle|loading|ok|partial|error
   const [loading, setLoading] = useState(false);
-  const [queries, setQueries] = useState({ works: "", materials: "" });
+  const [queries, setQueries] = useState({ works: "", materials: "", users: "" });
   const [section, setSection] = useState("overview");
   const [modal, setModal] = useState("");
   const [saving, setSaving] = useState(false);
@@ -136,7 +142,7 @@ export default function App() {
     setModal("");
     setTeam([]);
     setTeamWork(null);
-    setQueries({ works: "", materials: "" });
+    setQueries({ works: "", materials: "", users: "" });
     setSection("overview");
   }, []);
 
@@ -446,6 +452,7 @@ export default function App() {
     { id: "requests", label: "Solicitações", icon: ClipboardList },
     { id: "purchases", label: "Compras", icon: Truck },
     { id: "suppliers", label: "Fornecedores", icon: Factory },
+    { id: "users", label: "Usuários", icon: Users },
   ];
 
   const pill = {
@@ -590,6 +597,21 @@ export default function App() {
             submit={submit}
             pendingActions={pendingActions}
             sectionError={sectionErrors.pedidos}
+            onRetry={refresh}
+          />
+        )}
+        {section === "users" && (
+          <UsersSection
+            data={data}
+            query={queries.users}
+            setQuery={(value) =>
+              setQueries((prev) => ({ ...prev, users: value }))
+            }
+            openModal={openModal}
+            submit={submit}
+            pendingActions={pendingActions}
+            currentUserEmail={user}
+            sectionError={sectionErrors.usuarios || sectionErrors.perfis}
             onRetry={refresh}
           />
         )}

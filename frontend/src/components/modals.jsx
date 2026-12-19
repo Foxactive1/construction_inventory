@@ -6,7 +6,9 @@ import {
   maskCnpj,
   maskPhone,
   normalizeEmail,
+  passwordProblem,
 } from "../utils/validation.js";
+import { PROFILE_LEVELS, profileLevel } from "../utils/roles.js";
 import { Field, FormError, Modal } from "./ui.jsx";
 
 const DECIMAL_MSG = "Use no máximo 2 casas decimais nas quantidades e valores.";
@@ -911,6 +913,206 @@ export function OperationModals({
                   : form.id
                     ? "Salvar alterações"
                     : "Cadastrar unidade"}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+
+      {modal === "user" && (
+        <Modal
+          title={form.id ? "Editar usuário" : "Cadastrar usuário"}
+          onClose={closeModal}
+        >
+          <form
+            className="operation-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const email = normalizeEmail(form.email);
+              if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+                fail("E-mail inválido: confira o endereço informado.");
+                return;
+              }
+              if (!form.perfil_id) {
+                fail("Selecione o perfil de acesso do usuário.");
+                return;
+              }
+              const senha = form.senha || "";
+              if (!form.id || senha) {
+                const problem = passwordProblem(senha);
+                if (problem) {
+                  fail(problem);
+                  return;
+                }
+              }
+              const payload = {
+                nome: (form.nome || "").trim(),
+                email,
+                perfil_id: Number(form.perfil_id),
+                ativo: form.ativo !== false,
+                ...(senha ? { senha } : {}),
+              };
+              if (form.id) {
+                submit(
+                  `/usuarios/${form.id}`,
+                  payload,
+                  "Usuário atualizado com sucesso.",
+                  "PUT",
+                );
+              } else {
+                submit("/usuarios/", payload, "Usuário cadastrado com sucesso.");
+              }
+            }}
+          >
+            <Field label="Nome">
+              <input
+                required
+                maxLength="100"
+                placeholder="Nome completo"
+                value={form.nome || ""}
+                onChange={(e) => setForm({ ...form, nome: e.target.value })}
+              />
+            </Field>
+            <Field label="E-mail">
+              <input
+                required
+                type="email"
+                maxLength="150"
+                placeholder="usuario@empresa.com.br"
+                value={form.email || ""}
+                onChange={(e) => setForm({ ...form, email: e.target.value })}
+              />
+            </Field>
+            <Field
+              label="Perfil de acesso"
+              hint="O perfil define o que o usuário pode ver e fazer no sistema."
+            >
+              <select
+                required
+                value={form.perfil_id || ""}
+                onChange={(e) =>
+                  setForm({ ...form, perfil_id: e.target.value })
+                }
+              >
+                <option value="">Selecione o perfil</option>
+                {(data.perfis || []).map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.nome}
+                    {profileLevel(p.nome) === undefined
+                      ? " (sem nível conhecido)"
+                      : ` (nível ${profileLevel(p.nome)})`}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field
+              label={form.id ? "Nova senha (opcional)" : "Senha"}
+              hint={
+                form.id
+                  ? "Deixe em branco para manter a senha atual. Mínimo 12 caracteres, com maiúscula, minúscula, número e caractere especial."
+                  : "Mínimo 12 caracteres, com maiúscula, minúscula, número e caractere especial."
+              }
+            >
+              <input
+                type="password"
+                required={!form.id}
+                maxLength="128"
+                autoComplete="new-password"
+                value={form.senha || ""}
+                onChange={(e) => setForm({ ...form, senha: e.target.value })}
+              />
+            </Field>
+            <FormError message={error} />
+            <div className="modal-actions">
+              <button type="button" className="secondary" onClick={closeModal}>
+                Cancelar
+              </button>
+              <button className="primary" disabled={saving}>
+                {saving
+                  ? "Salvando..."
+                  : form.id
+                    ? "Salvar alterações"
+                    : "Cadastrar usuário"}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+      {modal === "profile" && (
+        <Modal
+          title={form.id ? "Editar perfil de acesso" : "Cadastrar perfil de acesso"}
+          onClose={closeModal}
+        >
+          <form
+            className="operation-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!form.nome) {
+                fail("Selecione o nome do perfil.");
+                return;
+              }
+              const payload = {
+                nome: form.nome,
+                descricao: (form.descricao || "").trim() || null,
+                permissoes: form.permissoes || {},
+              };
+              if (form.id) {
+                submit(
+                  `/perfis/${form.id}`,
+                  payload,
+                  "Perfil atualizado com sucesso.",
+                  "PUT",
+                );
+              } else {
+                submit("/perfis/", payload, "Perfil cadastrado com sucesso.");
+              }
+            }}
+          >
+            <Field
+              label="Nome do perfil"
+              hint="É o nome que define o nível de acesso. Nomes fora desta lista não têm permissão no sistema."
+            >
+              <select
+                required
+                value={form.nome || ""}
+                onChange={(e) => setForm({ ...form, nome: e.target.value })}
+              >
+                <option value="">Selecione o perfil</option>
+                {form.nome && profileLevel(form.nome) === undefined && (
+                  <option value={form.nome}>
+                    {form.nome} (sem nível conhecido)
+                  </option>
+                )}
+                {Object.entries(PROFILE_LEVELS).map(([nome, nivel]) => (
+                  <option key={nome} value={nome}>
+                    {nome} (nível {nivel})
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Descrição">
+              <textarea
+                rows="3"
+                maxLength="200"
+                placeholder="Ex.: Gestor de obras"
+                value={form.descricao || ""}
+                onChange={(e) =>
+                  setForm({ ...form, descricao: e.target.value })
+                }
+              />
+            </Field>
+            <FormError message={error} />
+            <div className="modal-actions">
+              <button type="button" className="secondary" onClick={closeModal}>
+                Cancelar
+              </button>
+              <button className="primary" disabled={saving}>
+                {saving
+                  ? "Salvando..."
+                  : form.id
+                    ? "Salvar alterações"
+                    : "Cadastrar perfil"}
               </button>
             </div>
           </form>

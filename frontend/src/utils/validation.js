@@ -70,11 +70,28 @@ export function isValidStockRange(minimo, maximo) {
   return max === 0 || max >= min;
 }
 
-// Mirrors the backend minimum for user passwords (no user form in the UI
-// yet; kept here so a future form shares the same rule).
+// Mirrors UsuarioService._validar_senha on the backend: 12–128 chars
+// with upper, lower, digit and one special from the same set.
 export const MIN_PASSWORD_LENGTH = 12;
+export const MAX_PASSWORD_LENGTH = 128;
+const PASSWORD_SPECIAL = /[!@#$%^&*(),.?\\":{}|<>]/;
+
+export function passwordProblem(value) {
+  const senha = String(value ?? "");
+  if (senha.length < MIN_PASSWORD_LENGTH)
+    return `Senha deve ter no mínimo ${MIN_PASSWORD_LENGTH} caracteres.`;
+  if (senha.length > MAX_PASSWORD_LENGTH)
+    return `Senha deve ter no máximo ${MAX_PASSWORD_LENGTH} caracteres.`;
+  if (!/[A-Z]/.test(senha)) return "Senha deve conter pelo menos 1 letra maiúscula.";
+  if (!/[a-z]/.test(senha)) return "Senha deve conter pelo menos 1 letra minúscula.";
+  if (!/[0-9]/.test(senha)) return "Senha deve conter pelo menos 1 número.";
+  if (!PASSWORD_SPECIAL.test(senha))
+    return "Senha deve conter pelo menos 1 caractere especial.";
+  return "";
+}
+
 export function isValidPassword(value) {
-  return String(value ?? "").length >= MIN_PASSWORD_LENGTH;
+  return passwordProblem(value) === "";
 }
 
 export function normalizeEmail(value) {
