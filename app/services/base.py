@@ -27,6 +27,28 @@ class BaseService(Generic[ModelType, CreateSchemaType, UpdateSchemaType]):
             raise NotFoundError(f"{self.model.__name__} com ID {id} não encontrado.")
         return obj
 
+    def get_for_update(self, id: int) -> ModelType:
+        """Load a row for a status transition, locking it first.
+
+        ``with_for_update`` takes the row lock on PostgreSQL (SQLite
+        serializes writes at database level) and ``populate_existing``
+        refreshes an instance already present in the identity map, so the
+        status check that follows never runs on a stale copy loaded
+        earlier in the request (e.g. by an access check).
+        """
+        if id <= 0:
+            raise ValidationError(f"ID deve ser maior que zero. Recebido: {id}")
+        obj = (
+            self.db.query(self.model)
+            .filter(self.model.id == id)
+            .populate_existing()
+            .with_for_update()
+            .first()
+        )
+        if not obj:
+            raise NotFoundError(f"{self.model.__name__} com ID {id} não encontrado.")
+        return obj
+
     def get_all(self, skip: int = 0, limit: int = 100) -> List[ModelType]:
         if skip < 0:
             skip = 0
