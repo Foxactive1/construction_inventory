@@ -34,8 +34,8 @@ class Estoque(Base):
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    obra_id: Mapped[int] = mapped_column(ForeignKey("obras.id"), nullable=False)
-    material_id: Mapped[int] = mapped_column(ForeignKey("materiais.id"), nullable=False)
+    obra_id: Mapped[int] = mapped_column(ForeignKey("obras.id", ondelete="RESTRICT"), nullable=False)
+    material_id: Mapped[int] = mapped_column(ForeignKey("materiais.id", ondelete="RESTRICT"), nullable=False)
     quantidade: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=0, nullable=False)
     custo_medio: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=0, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
@@ -46,18 +46,19 @@ class Estoque(Base):
 
     obra: Mapped["Obra"] = relationship(back_populates="estoques")
     material: Mapped["Material"] = relationship(back_populates="estoques")
-    movimentacoes: Mapped[List["MovimentacaoEstoque"]] = relationship(back_populates="estoque")
+    movimentacoes: Mapped[List["MovimentacaoEstoque"]] = relationship(back_populates="estoque", cascade="all, delete-orphan")
 
 class MovimentacaoEstoque(Base):
     __tablename__ = "movimentacoes_estoque"
     __table_args__ = (
         Index("ix_mov_estoque_data", "estoque_id", "created_at"),
         CheckConstraint("quantidade > 0", name="ck_mov_quantidade_positiva"),
+        CheckConstraint("valor_unitario IS NULL OR valor_unitario >= 0", name="ck_mov_valor_positivo"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    estoque_id: Mapped[int] = mapped_column(ForeignKey("estoques.id"), nullable=False)
-    usuario_id: Mapped[int] = mapped_column(ForeignKey("usuarios.id"), nullable=False)
+    estoque_id: Mapped[int] = mapped_column(ForeignKey("estoques.id", ondelete="CASCADE"), nullable=False)
+    usuario_id: Mapped[int] = mapped_column(ForeignKey("usuarios.id", ondelete="RESTRICT"), nullable=False, index=True)
     tipo: Mapped[TipoMovimentacao] = mapped_column(SAEnum(TipoMovimentacao, name="tipo_movimentacao"), nullable=False)
     quantidade: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
     valor_unitario: Mapped[Optional[Decimal]] = mapped_column(Numeric(12, 2), nullable=True)
