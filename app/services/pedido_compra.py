@@ -89,7 +89,10 @@ class PedidoCompraService(BaseService[PedidoCompra, PedidoCompraCreate, PedidoCo
     def alterar_status(
         self, pedido_id: int, novo_status: StatusPedidoCompra, usuario_id: int | None = None
     ) -> PedidoCompra:
-        pedido = self.get(pedido_id)
+        # Lock + refresh before the status check so a concurrent
+        # cancelar/receber cannot both pass on a stale status.
+        pedido = self.get_for_update(pedido_id)
+        self.db.expire(pedido, ["itens"])
         if novo_status == StatusPedidoCompra.ENVIADO and pedido.status == StatusPedidoCompra.RASCUNHO:
             pedido.status = StatusPedidoCompra.ENVIADO
         elif novo_status == StatusPedidoCompra.CANCELADO and pedido.status in (
@@ -113,6 +116,7 @@ class PedidoCompraService(BaseService[PedidoCompra, PedidoCompraCreate, PedidoCo
         item = (
             self.db.query(ItemPedidoCompra)
             .filter(ItemPedidoCompra.id == item_id)
+            .populate_existing()
             .with_for_update()
             .first()
         )
@@ -121,6 +125,7 @@ class PedidoCompraService(BaseService[PedidoCompra, PedidoCompraCreate, PedidoCo
         pedido = (
             self.db.query(PedidoCompra)
             .filter(PedidoCompra.id == item.pedido_id)
+            .populate_existing()
             .with_for_update()
             .first()
         )
@@ -144,7 +149,17 @@ class PedidoCompraService(BaseService[PedidoCompra, PedidoCompraCreate, PedidoCo
             # Ledger movement and purchase item share the same database transaction.
             EstoqueService(self.db).movimentar(movement, usuario_id, commit=False)
             item.quantidade_recebida += quantidade_recebida
-            if all(i.quantidade_recebida >= i.quantidade for i in pedido.itens):
+            self.db.flush()
+            # Re-read every item under the pedido lock; the cached
+            # collection may predate a concurrent partial receiving.
+            itens = (
+                self.db.query(ItemPedidoCompra)
+                .filter(ItemPedidoCompra.pedido_id == pedido.id)
+                .populate_existing()
+                .with_for_update()
+                .all()
+            )
+            if all(i.quantidade_recebida >= i.quantidade for i in itens):
                 pedido.status = StatusPedidoCompra.RECEBIDO_TOTAL
             else:
                 pedido.status = StatusPedidoCompra.RECEBIDO_PARCIAL
