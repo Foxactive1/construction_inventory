@@ -11,7 +11,7 @@ import {
   Truck,
   X,
 } from "lucide-react";
-import { API, request } from "./api/client.js";
+import { API, request, requestAll } from "./api/client.js";
 import Login from "./components/Login.jsx";
 import { OperationModals } from "./components/modals.jsx";
 import { Sidebar } from "./components/Sidebar.jsx";
@@ -72,10 +72,15 @@ export default function App() {
         "fornecedores/",
       ];
       const values = await Promise.all(
-        endpoints.map((path) => request(`/${path}`, currentToken)),
+        endpoints.map((path) => requestAll(`/${path}`, currentToken)),
       );
-      const usuarios = await request("/usuarios/", currentToken).catch(
-        () => [],
+      const usuarios = await requestAll("/usuarios/", currentToken).catch(
+        (err) => {
+          // Non-admins get 403 here and simply see no user list; an
+          // expired token (401) must still bubble up to force logout.
+          if (err.status === 401) throw err;
+          return [];
+        },
       );
       setData({
         obras: values[0],
@@ -89,12 +94,20 @@ export default function App() {
         fornecedores: values[7],
       });
     } catch (err) {
-      setError(err.message);
-      if (/401|token expirado/i.test(err.message)) logout();
+      if (!handleAuthError(err)) setError(err.message);
     } finally {
       setLoading(false);
     }
   }, []);
+
+  // Any 401 means the stored token is no longer accepted: drop the
+  // session instead of leaving a dead panel behind a generic error.
+  function handleAuthError(err) {
+    if (err?.status !== 401) return false;
+    logout();
+    setError("Sessão expirada. Faça login novamente.");
+    return true;
+  }
 
   function logout() {
     sessionStorage.removeItem("ci_token");
@@ -180,7 +193,7 @@ export default function App() {
       setNotice(success);
       await loadData(token);
     } catch (err) {
-      setError(err.message);
+      if (!handleAuthError(err)) setError(err.message);
     } finally {
       setSaving(false);
     }
@@ -195,7 +208,7 @@ export default function App() {
     try {
       setTeam(await request(`/obras/${obra.id}/usuarios`, token));
     } catch (err) {
-      setError(err.message);
+      if (!handleAuthError(err)) setError(err.message);
     } finally {
       setTeamLoading(false);
     }
@@ -216,7 +229,7 @@ export default function App() {
       setForm({ usuario_id: "", papel: "" });
       setNotice("Colaborador vinculado à obra.");
     } catch (err) {
-      setError(err.message);
+      if (!handleAuthError(err)) setError(err.message);
     } finally {
       setSaving(false);
     }
@@ -230,7 +243,7 @@ export default function App() {
       setTeam(await request(`/obras/${teamWork.id}/usuarios`, token));
       setNotice("Vínculo removido.");
     } catch (err) {
-      setError(err.message);
+      if (!handleAuthError(err)) setError(err.message);
     }
   }
   async function requestAction(id, action, label) {
@@ -241,7 +254,7 @@ export default function App() {
       setNotice(label);
       await loadData(token);
     } catch (err) {
-      setError(err.message);
+      if (!handleAuthError(err)) setError(err.message);
     }
   }
 
