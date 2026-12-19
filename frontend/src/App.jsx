@@ -559,6 +559,8 @@ export default function App() {
               setQueries((prev) => ({ ...prev, materials: value }))
             }
             openModal={openModal}
+            submit={submit}
+            pendingActions={pendingActions}
             sectionError={sectionErrors.materiais}
             onRetry={refresh}
           />

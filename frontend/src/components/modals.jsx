@@ -764,8 +764,8 @@ export function OperationModals({
             </Field>
             {!activeCategories.length || !activeUnits.length ? (
               <p className="form-hint">
-                Cadastre categorias e unidades de medida ativas pela API antes
-                de criar materiais.
+                Cadastre categorias e unidades de medida ativas nos painéis
+                abaixo do catálogo de materiais antes de criar materiais.
               </p>
             ) : null}
             <FormError message={error} />
@@ -780,6 +780,137 @@ export function OperationModals({
                 }
               >
                 {saving ? "Salvando..." : "Salvar material"}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {modal === "category" && (
+        <Modal
+          title={form.id ? "Editar categoria" : "Cadastrar categoria"}
+          onClose={closeModal}
+        >
+          <form
+            className="operation-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const payload = {
+                nome: (form.nome || "").trim(),
+                descricao: (form.descricao || "").trim() || null,
+                ativo: form.ativo !== false,
+              };
+              if (form.id) {
+                submit(
+                  `/materiais/categorias/${form.id}`,
+                  payload,
+                  "Categoria atualizada com sucesso.",
+                  "PUT",
+                );
+              } else {
+                submit(
+                  "/materiais/categorias",
+                  payload,
+                  "Categoria cadastrada com sucesso.",
+                );
+              }
+            }}
+          >
+            <Field label="Nome da categoria">
+              <input
+                required
+                maxLength="80"
+                placeholder="Ex.: Estrutura, Elétrica, Hidráulica"
+                value={form.nome || ""}
+                onChange={(e) => setForm({ ...form, nome: e.target.value })}
+              />
+            </Field>
+            <Field label="Descrição">
+              <textarea
+                rows="3"
+                maxLength="200"
+                value={form.descricao || ""}
+                onChange={(e) =>
+                  setForm({ ...form, descricao: e.target.value })
+                }
+              />
+            </Field>
+            <FormError message={error} />
+            <div className="modal-actions">
+              <button type="button" className="secondary" onClick={closeModal}>
+                Cancelar
+              </button>
+              <button className="primary" disabled={saving}>
+                {saving
+                  ? "Salvando..."
+                  : form.id
+                    ? "Salvar alterações"
+                    : "Cadastrar categoria"}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+      {modal === "unit" && (
+        <Modal
+          title={form.id ? "Editar unidade de medida" : "Cadastrar unidade de medida"}
+          onClose={closeModal}
+        >
+          <form
+            className="operation-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const payload = {
+                sigla: (form.sigla || "").trim(),
+                descricao: (form.descricao || "").trim() || null,
+                ativo: form.ativo !== false,
+              };
+              if (form.id) {
+                submit(
+                  `/materiais/unidades/${form.id}`,
+                  payload,
+                  "Unidade de medida atualizada com sucesso.",
+                  "PUT",
+                );
+              } else {
+                submit(
+                  "/materiais/unidades",
+                  payload,
+                  "Unidade de medida cadastrada com sucesso.",
+                );
+              }
+            }}
+          >
+            <Field label="Sigla">
+              <input
+                required
+                maxLength="10"
+                placeholder="Ex.: un, kg, m, m², sc"
+                value={form.sigla || ""}
+                onChange={(e) => setForm({ ...form, sigla: e.target.value })}
+              />
+            </Field>
+            <Field label="Descrição">
+              <input
+                maxLength="100"
+                placeholder="Ex.: Unidade, Quilograma, Metro"
+                value={form.descricao || ""}
+                onChange={(e) =>
+                  setForm({ ...form, descricao: e.target.value })
+                }
+              />
+            </Field>
+            <FormError message={error} />
+            <div className="modal-actions">
+              <button type="button" className="secondary" onClick={closeModal}>
+                Cancelar
+              </button>
+              <button className="primary" disabled={saving}>
+                {saving
+                  ? "Salvando..."
+                  : form.id
+                    ? "Salvar alterações"
+                    : "Cadastrar unidade"}
               </button>
             </div>
           </form>
