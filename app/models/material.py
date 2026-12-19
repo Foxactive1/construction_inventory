@@ -65,7 +65,6 @@ class Material(Base):
 class Fornecedor(Base):
     __tablename__ = "fornecedores"
     __table_args__ = (
-        CheckConstraint("ativo IN (0, 1)", name="ck_fornecedor_ativo"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)

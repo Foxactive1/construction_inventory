@@ -31,7 +31,6 @@ class Perfil(Base):
 class Usuario(Base):
     __tablename__ = "usuarios"
     __table_args__ = (
-        CheckConstraint("ativo IN (0, 1)", name="ck_usuario_ativo_boolean"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
