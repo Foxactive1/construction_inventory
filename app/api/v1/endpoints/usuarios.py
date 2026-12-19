@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_db, require_admin
 from app.schemas import UsuarioCreate, UsuarioUpdate, UsuarioResponse
 from app.services import UsuarioService
-from app.services.exceptions import NotFoundError, DuplicateError
+from app.services.exceptions import NotFoundError, DuplicateError, ValidationError
 
 router = APIRouter()
 
@@ -53,10 +53,12 @@ def update_usuario(
 ):
     service = UsuarioService(db)
     try:
-        return service.update(usuario_id, data)
+        return service.update(usuario_id, data, ator=current_user)
     except NotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e))
     except DuplicateError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except ValidationError as e:
         raise HTTPException(status_code=409, detail=str(e))
 
 @router.delete("/{usuario_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -67,6 +69,8 @@ def delete_usuario(
 ):
     service = UsuarioService(db)
     try:
-        service.delete(usuario_id)
+        service.delete(usuario_id, ator=current_user)
     except NotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e))
+    except ValidationError as e:
+        raise HTTPException(status_code=409, detail=str(e))
