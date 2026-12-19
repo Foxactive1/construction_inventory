@@ -10,7 +10,7 @@
 #
 # Frontend: Vercel (https://construction-inventory.vercel.app), fora do
 # Render. No projeto da Vercel, configure a variável de ambiente
-#   VITE_API_BASE_URL=https://<url-da-api-no-render>/api/v1
+#   VITE_API_BASE_URL=https://construction-inventory-ztq5.onrender.com/api/v1
 # (entra no build do Vite: mudar exige novo deploy na Vercel) e mantenha
 # apenas um projeto Vercel ligado ao repositório.
 #
@@ -42,7 +42,7 @@ services:
       - key: CORS_ORIGINS
         value: https://construction-inventory.vercel.app
       - key: BASE_URL
-        value: https://construction-inventory-api.onrender.com
+        value: https://construction-inventory-ztq5.onrender.com
       - key: ACCESS_TOKEN_EXPIRE_MINUTES
         value: "60"
       # Seed inicial do admin (rodar `python seed.py` uma vez via Shell).
