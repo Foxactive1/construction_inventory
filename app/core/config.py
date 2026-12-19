@@ -8,11 +8,31 @@ load_dotenv()
 def _csv_env(name: str, default: str = "") -> list[str]:
     return [item.strip() for item in os.getenv(name, default).split(",") if item.strip()]
 
+def normalize_database_url(url: str) -> str:
+    """Accept common paste formats for DATABASE_URL.
+
+    Hosting panels (Render/Neon) invite copy mistakes: surrounding quotes,
+    a leading ``psql`` command, a ``DATABASE_URL=`` prefix, or the legacy
+    ``postgres://`` scheme that SQLAlchemy 2 no longer accepts.
+    """
+    value = (url or "").strip()
+    if value.startswith("DATABASE_URL="):
+        value = value.split("=", 1)[1].strip()
+    if value.lower().startswith("psql "):
+        value = value[5:].strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+        value = value[1:-1].strip()
+    if value.startswith("postgres://"):
+        value = "postgresql://" + value[len("postgres://"):]
+    return value
+
 
 class Settings:
     ENVIRONMENT = os.getenv("ENVIRONMENT", "development").strip().lower()
     LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").strip().upper()
-    DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./construction_inventory.db")
+    DATABASE_URL = normalize_database_url(
+        os.getenv("DATABASE_URL", "sqlite:///./construction_inventory.db")
+    )
     SECRET_KEY = os.getenv("SECRET_KEY", "")
     ALGORITHM = os.getenv("ALGORITHM", "HS256")
     ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "15"))
