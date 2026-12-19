@@ -70,7 +70,7 @@ class SolicitacaoService(BaseService[SolicitacaoMaterial, SolicitacaoMaterialCre
         Aprova uma solicitação pendente.
         CORREÇÃO: Verifica se o aprovador tem permissão (perfil gerente+).
         """
-        sol = self.get(solicitacao_id)
+        sol = self.get_for_update(solicitacao_id)
         if sol.status != StatusSolicitacao.PENDENTE:
             raise InvalidStatusTransitionError("Solicitação não está pendente.")
 
@@ -95,7 +95,7 @@ class SolicitacaoService(BaseService[SolicitacaoMaterial, SolicitacaoMaterialCre
         Recusa uma solicitação pendente.
         CORREÇÃO: Verifica permissão do aprovador.
         """
-        sol = self.get(solicitacao_id)
+        sol = self.get_for_update(solicitacao_id)
         if sol.status != StatusSolicitacao.PENDENTE:
             raise InvalidStatusTransitionError("Solicitação não está pendente.")
 
@@ -122,7 +122,7 @@ class SolicitacaoService(BaseService[SolicitacaoMaterial, SolicitacaoMaterialCre
         - Verifica se há estoque suficiente
         - Cria movimentação de saída no estoque
         """
-        sol = self.get(solicitacao_id)
+        sol = self.get_for_update(solicitacao_id)
         if sol.status != StatusSolicitacao.APROVADA:
             raise InvalidStatusTransitionError("Solicitação precisa estar aprovada.")
 
