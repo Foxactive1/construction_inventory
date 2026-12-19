@@ -5,20 +5,23 @@ from sqlalchemy.orm import Session
 import logging
 
 from app.api.deps import (
-    accessible_obra_ids,
+    clamp_pagination,
     get_db,
     get_current_active_user,
-    has_obra_access,
     is_admin,
+    obra_ids_with_min_level,
     require_gerente_or_above,
     require_almoxarife_or_above,
     require_obra_access,
+    require_obra_level,
+    require_usuario_or_above,
 )
+from app.core.roles import GERENTE_LEVEL, OPERADOR_LEVEL, role_level
 from app.schemas import SolicitacaoMaterialCreate, SolicitacaoMaterialUpdate, SolicitacaoMaterialResponse
 from app.services import SolicitacaoService
 from app.models.solicitacao import SolicitacaoMaterial
 from app.models.solicitacao import StatusSolicitacao
-from app.services.exceptions import NotFoundError, InvalidStatusTransitionError, ValidationError
+from app.services.exceptions import InsufficientStockError, NotFoundError, InvalidStatusTransitionError, ValidationError
 
 logger = logging.getLogger("solicitacoes")
 
@@ -33,25 +36,25 @@ def list_solicitacoes(
 ):
     """Lista solicitações de material."""
     service = SolicitacaoService(db)
-    role = (current_user.perfil.nome if current_user.perfil else "").lower()
+    skip, limit = clamp_pagination(skip, limit)
     if is_admin(current_user):
         return service.get_all(skip=skip, limit=limit)
-    if role in {"gerente", "gestor", "almoxarife", "operador"}:
-        allowed = accessible_obra_ids(db, current_user)
+    if role_level(current_user) >= OPERADOR_LEVEL:
+        allowed = obra_ids_with_min_level(db, current_user, OPERADOR_LEVEL)
         return (
             db.query(SolicitacaoMaterial)
             .filter(SolicitacaoMaterial.obra_id.in_(allowed))
             .order_by(SolicitacaoMaterial.id.desc())
-            .offset(max(skip, 0))
-            .limit(min(max(limit, 1), 1000))
+            .offset(skip)
+            .limit(limit)
             .all()
         )
     return (
         db.query(SolicitacaoMaterial)
         .filter(SolicitacaoMaterial.usuario_id == current_user.id)
         .order_by(SolicitacaoMaterial.id.desc())
-        .offset(max(skip, 0))
-        .limit(min(max(limit, 1), 1000))
+        .offset(skip)
+        .limit(limit)
         .all()
     )
 
@@ -65,10 +68,10 @@ def get_solicitacao(
     service = SolicitacaoService(db)
     try:
         solicitacao = service.get(solicitacao_id)
-        role = (current_user.perfil.nome if current_user.perfil else "").lower()
         if solicitacao.usuario_id != current_user.id and not (
-            role in {"admin", "gerente", "gestor", "almoxarife", "operador"}
-            and has_obra_access(db, current_user, solicitacao.obra_id)
+            role_level(current_user) >= OPERADOR_LEVEL
+            and solicitacao.obra_id in (obra_ids_with_min_level(db, current_user, OPERADOR_LEVEL) or set())
+            or is_admin(current_user)
         ):
             raise HTTPException(status_code=403, detail="Você não tem acesso a esta solicitação.")
         return solicitacao
@@ -79,7 +82,7 @@ def get_solicitacao(
 def create_solicitacao(
     data: SolicitacaoMaterialCreate,
     db: Session = Depends(get_db),
-    current_user = Depends(get_current_active_user),
+    current_user = Depends(require_usuario_or_above),
 ):
     """Cria uma nova solicitação de material."""
     require_obra_access(db, current_user, data.obra_id)
@@ -106,24 +109,11 @@ def update_solicitacao(
     try:
         # CORREÇÃO: Verificar se o usuário é o criador ou admin
         solicitacao = service.get(solicitacao_id)
-        if solicitacao.usuario_id != current_user.id and (
-            not hasattr(current_user, 'perfil') or 
-            (current_user.perfil.nome if current_user.perfil else "").lower() != "admin"
-        ):
+        if solicitacao.usuario_id != current_user.id and not is_admin(current_user):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Você só pode editar suas próprias solicitações."
             )
-        
-        if solicitacao.status.value != "pendente" and (current_user.perfil.nome if current_user.perfil else "").lower() != "admin":
-            raise HTTPException(status_code=409, detail="Somente solicitações pendentes podem ser editadas.")
-        if (current_user.perfil.nome if current_user.perfil else "").lower() != "admin":
-            data = data.model_copy(update={
-                "usuario_id": solicitacao.usuario_id,
-                "obra_id": solicitacao.obra_id,
-                "status": solicitacao.status,
-                "aprovado_por": solicitacao.aprovado_por,
-            })
         result = service.update(solicitacao_id, data)
         logger.info(f"Solicitação {solicitacao_id} atualizada por {current_user.email}")
         return result
@@ -143,10 +133,7 @@ def delete_solicitacao(
     try:
         # CORREÇÃO: Verificar se o usuário é o criador ou admin
         solicitacao = service.get(solicitacao_id)
-        if solicitacao.usuario_id != current_user.id and (
-            not hasattr(current_user, 'perfil') or 
-            current_user.perfil.nome.lower() != "admin"
-        ):
+        if solicitacao.usuario_id != current_user.id and not is_admin(current_user):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Você só pode excluir suas próprias solicitações."
@@ -167,7 +154,9 @@ def aprovar_solicitacao(
     """Aprova uma solicitação. Requer perfil de gerente ou superior."""
     service = SolicitacaoService(db)
     try:
-        require_obra_access(db, current_user, service.get(solicitacao_id).obra_id)
+        obra_id = service.get(solicitacao_id).obra_id
+        require_obra_access(db, current_user, obra_id)
+        require_obra_level(db, current_user, obra_id, GERENTE_LEVEL)
         result = service.aprovar(solicitacao_id, current_user.id)
         logger.info(
             f"Solicitação {solicitacao_id} aprovada por {current_user.email}"
@@ -185,7 +174,9 @@ def recusar_solicitacao(
     """Recusa uma solicitação. Requer perfil de gerente ou superior."""
     service = SolicitacaoService(db)
     try:
-        require_obra_access(db, current_user, service.get(solicitacao_id).obra_id)
+        obra_id = service.get(solicitacao_id).obra_id
+        require_obra_access(db, current_user, obra_id)
+        require_obra_level(db, current_user, obra_id, GERENTE_LEVEL)
         result = service.recusar(solicitacao_id, current_user.id)
         logger.info(
             f"Solicitação {solicitacao_id} recusada por {current_user.email}"
@@ -208,7 +199,9 @@ def atender_solicitacao(
     try:
         # Same per-obra isolation as aprovar/recusar: fulfilling deducts
         # stock, so an almoxarife from another obra must not reach it.
-        require_obra_access(db, current_user, service.get(solicitacao_id).obra_id)
+        obra_id = service.get(solicitacao_id).obra_id
+        require_obra_access(db, current_user, obra_id)
+        require_obra_level(db, current_user, obra_id, OPERADOR_LEVEL)
         result = service.atender(solicitacao_id, current_user.id)
         logger.info(
             f"Solicitação {solicitacao_id} atendida por {current_user.email}"
