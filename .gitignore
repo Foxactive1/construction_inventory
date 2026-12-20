@@ -26,3 +26,5 @@ login.txt
 
 # Logs
 *.log
+# PWA icons are generated at build time (frontend/scripts/generate-icons.mjs)
+frontend/public/icons/
