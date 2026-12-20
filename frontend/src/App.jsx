@@ -6,6 +6,7 @@ import {
   Check,
   ClipboardList,
   Factory,
+  Download,
   LayoutDashboard,
   Loader2,
   Package,
@@ -100,6 +101,26 @@ export default function App() {
   const [loading, setLoading] = useState(false);
   const [queries, setQueries] = useState({ works: "", materials: "", users: "" });
   const [section, setSection] = useState("overview");
+  const [installPrompt, setInstallPrompt] = useState(null);
+  useEffect(() => {
+    const onBeforeInstall = (event) => {
+      event.preventDefault();
+      setInstallPrompt(event);
+    };
+    const onInstalled = () => setInstallPrompt(null);
+    window.addEventListener("beforeinstallprompt", onBeforeInstall);
+    window.addEventListener("appinstalled", onInstalled);
+    return () => {
+      window.removeEventListener("beforeinstallprompt", onBeforeInstall);
+      window.removeEventListener("appinstalled", onInstalled);
+    };
+  }, []);
+  async function installApp() {
+    if (!installPrompt) return;
+    await installPrompt.prompt();
+    const { outcome } = await installPrompt.userChoice;
+    if (outcome === "accepted") setInstallPrompt(null);
+  }
   const [modal, setModal] = useState("");
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState({});
@@ -483,6 +504,16 @@ export default function App() {
               <span className={`online-dot dot-${pill[1]}`} aria-hidden="true" />{" "}
               {pill[0]}
             </span>
+            {installPrompt && (
+              <button
+                type="button"
+                className="secondary compact-button"
+                onClick={installApp}
+                title="Instalar o aplicativo neste dispositivo"
+              >
+                <Download size={15} aria-hidden="true" /> Instalar app
+              </button>
+            )}
             <button
               type="button"
               className="icon-button"
