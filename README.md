@@ -2,11 +2,28 @@
 
 Plataforma de gestão de materiais e estoque por obra, desenvolvida pela **InNovaIdeia Assessoria em Tecnologia**.
 
-O repositório contém uma API REST em FastAPI e um painel administrativo web em React/Vite, com identidade visual dark.
+O repositório contém uma API REST em FastAPI e um painel administrativo web em React/Vite, com identidade visual dark, instalável como **PWA** (ícone na tela inicial, abertura em tela cheia e shell offline).
+
+## Produção
+
+Sistema **no ar e em uso** (dezembro/2026):
+
+| Componente | Onde | URL |
+|---|---|---|
+| Frontend (PWA) | Vercel | https://construction-inventory-ten.vercel.app |
+| API | Render | https://construction-inventory-ztq5.onrender.com (`/health`) |
+| Banco | Neon (PostgreSQL) | connection string só no painel do Render |
+
+Deploy é automático a cada merge na `main`: a Vercel publica o frontend e o Render publica a API rodando `alembic upgrade head` antes de subir. Em produção, `/docs`, `/redoc` e `/openapi.json` ficam desligados (404) e o login tem rate limit. O plano Free do Render hiberna sem uso — o primeiro acesso pode levar até um minuto para acordar a API, e o painel avisa isso na tela.
+
+Para instalar como app: no Android/Chrome, abra o site e toque em **Instalar app** (botão no topo do painel) ou menu ⋮ → *Instalar aplicativo*; no iPhone/Safari, *Compartilhar → Adicionar à Tela de Início*. O service worker cacheia apenas o app shell — dados de estoque nunca são cacheados e sempre vêm da API.
 
 ## Funcionalidades
 
-- Cadastro e gestão de obras, materiais, fornecedores e unidades.
+- Cadastro e gestão de obras, materiais, categorias, unidades de medida e fornecedores — tudo pela interface, incluindo editar e desativar/reativar (soft delete).
+- Administração de usuários e perfis pela interface (somente admin), com níveis de acesso conhecidos e proteções anti-lockout.
+- Equipe por obra (vínculo de usuários com papel) e responsável da obra.
+- Painel instalável como PWA, com botão de instalação quando o navegador permite.
 - Estoque individualizado por obra e material.
 - Movimentações de entrada, saída e transferências.
 - Custo médio ponderado nas entradas.
@@ -20,7 +37,9 @@ O repositório contém uma API REST em FastAPI e um painel administrativo web em
 
 **Backend:** Python, FastAPI, SQLAlchemy 2, Pydantic 2, JWT, Alembic, SQLite (desenvolvimento) e PostgreSQL (produção).
 
-**Frontend:** React 18, Vite, Lucide React e CSS responsivo dark.
+**Frontend:** React 18, Vite, Lucide React, CSS responsivo dark e PWA (manifest + service worker; ícones gerados no build por script Node puro, sem binários no Git).
+
+**Infraestrutura:** frontend na Vercel, API no Render e PostgreSQL no Neon.
 
 ## Backend — execução local
 
@@ -91,9 +110,9 @@ npm install
 npm run dev
 ```
 
-Configure `VITE_API_BASE_URL` para a URL da API, incluindo `/api/v1`. O painel autentica no endpoint OAuth2 de login e consome as rotas de obras, materiais, estoque, solicitações, fornecedores e pedidos.
+Configure `VITE_API_BASE_URL` para a URL da API, incluindo `/api/v1`. O painel autentica no endpoint OAuth2 de login e consome as rotas de obras, materiais (incl. categorias e unidades), estoque, movimentações, solicitações, fornecedores, pedidos, usuários e perfis.
 
-O frontend oferece indicadores e fluxos operacionais para cadastro de materiais, movimentações de estoque, solicitações, fornecedores, pedidos de compra e recebimentos. A API permanece como autoridade para autenticação, RBAC e validação das regras de negócio.
+O frontend cobre o ciclo operacional completo pela interface: dashboard com alertas, obras e equipe, catálogo (materiais, categorias e unidades), estoque e movimentações (incl. transferência entre obras), solicitações com aprovação/atendimento, pedidos de compra multi-item com recebimento, fornecedores e administração de usuários/perfis. A API permanece como autoridade para autenticação, RBAC e validação das regras de negócio. O build gera os ícones do PWA (`prebuild`) e o service worker só é registrado em build de produção.
 
 ## Segurança e perfis
 
@@ -117,10 +136,10 @@ Perfis desconhecidos ou ausentes são negados por padrão. O papel na obra (`obr
 
 ```bash
 pytest -q
-cd frontend && npm install && npm run build
+cd frontend && npm install && npm test && npm run build
 ```
 
-O GitHub Actions executa os testes backend em Python 3.11/3.12 e a compilação do frontend.
+Suíte atual: 90 testes backend (pytest, incluindo fluxo E2E HTTP+JWT, isolamento por obra e hardening) e 8 testes frontend (`node --test`). O GitHub Actions executa os testes backend em Python 3.11/3.12 e a compilação do frontend.
 
 ## Endpoints principais
 
@@ -134,6 +153,7 @@ Prefixo: `/api/v1`
 - `/solicitacoes/`
 - `/pedidos/` (criação, status e recebimento parcial/total)\n- `/fornecedores/`
 - `/inventario/`
+- `/usuarios/` e `/perfis/` (somente admin)
 - `/auditoria/`
 
 Health check: `/health`. Readiness com verificação do banco: `/ready`.
